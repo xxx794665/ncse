@@ -27,6 +27,7 @@ export function RegisterPage() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
   const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({
     username: null,
     password: null,
@@ -55,7 +56,7 @@ export function RegisterPage() {
     setFormError(null)
     setSubmitting(true)
     try {
-      await register(username, password)
+      await register(username, password, inviteCode)
       navigate('/', { replace: true })
     } catch (error) {
       setFormError(error instanceof ApiError ? error.message : '注册失败，请稍后重试')
@@ -113,6 +114,17 @@ export function RegisterPage() {
             error={fieldErrors.confirm}
             placeholder="再次输入密码"
             autoComplete="new-password"
+            disabled={submitting}
+          />
+          <Input
+            label="邀请码（选填）"
+            value={inviteCode}
+            onChange={(event) => {
+              setInviteCode(event.target.value)
+              setFormError(null)
+            }}
+            placeholder="若站点已开启邀请注册则必填"
+            autoComplete="off"
             disabled={submitting}
           />
           <Button

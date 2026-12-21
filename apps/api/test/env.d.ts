@@ -11,6 +11,12 @@ declare namespace Cloudflare {
     JWT_SECRET: string
     /** R2 图片桶绑定（wrangler.toml [[r2_buckets]] + vitest.config.ts miniflare r2Buckets） */
     IMAGES: R2Bucket
+    /** 可选注册邀请码（仅安全测试注入） */
+    REGISTRATION_INVITE_CODE?: string
+    /** 用户 AI Key 加密主钥 */
+    AI_KEY_SECRET?: string
+    /** 受保护入库令牌 */
+    INGEST_TOKEN?: string
     /** 迁移清单（vitest.config.ts 经 miniflare bindings 注入） */
     TEST_MIGRATIONS: import('cloudflare:test').D1Migration[]
   }

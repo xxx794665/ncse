@@ -670,6 +670,12 @@ function MockSessionView({ sessionId }: { sessionId: number }) {
             </p>
           )}
 
+          {currentQuestion.material && currentQuestion.material.length > 0 && (
+            <Card className="mock-session__material" title="给定材料">
+              <RichContentRenderer content={currentQuestion.material} variant="material" />
+            </Card>
+          )}
+
           {/* 已交卷回看：题面只读（无 onSelect，选项空操作；CSS 去掉悬停/指针暗示） */}
           <div className={inProgress ? undefined : 'mock-session__readonly'}>
             <QuestionCard

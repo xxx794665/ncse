@@ -498,3 +498,8 @@
     animation: none;
   }
 }
+
+/* T3.5-01 题组材料区 */
+.mock-session__material {
+  margin-bottom: var(--spacing-md);
+}

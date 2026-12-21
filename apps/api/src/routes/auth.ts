@@ -8,6 +8,7 @@ import { users } from '../db/schema'
 import { signAuthToken } from '../auth/jwt'
 import { hashPassword, verifyPassword } from '../auth/password'
 import { requireAuth } from '../auth/middleware'
+import { timingSafeEqualStrings } from '../auth/timing-safe'
 import type { AppEnv } from '../types'
 
 /**
@@ -93,8 +94,18 @@ function toAuthUser(row: { id: number; username: string; role: 'user' | 'admin' 
 export const authRoute = new Hono<AppEnv>()
 
 authRoute.post('/register', async (c) => {
-  const { username, password } = requireCredentials(await readJsonBody(c))
+  const rawBody = await readJsonBody(c)
+  const { username, password } = requireCredentials(rawBody)
   validateRegisterInput(username, password)
+
+  // 可选公网注册锁：服务端配置了 REGISTRATION_INVITE_CODE 时须校验匹配（自用站防开放蹭额度）
+  const requiredInviteCode = c.env.REGISTRATION_INVITE_CODE?.trim()
+  if (requiredInviteCode !== undefined && requiredInviteCode.length > 0) {
+    const { inviteCode } = rawBody as Record<string, unknown>
+    if (typeof inviteCode !== 'string' || !timingSafeEqualStrings(inviteCode.trim(), requiredInviteCode)) {
+      throw new HTTPException(400, { message: '邀请码无效，当前站点仅限受邀注册' })
+    }
+  }
 
   const db = createDb(c.env)
   const passwordHash = await hashPassword(password)

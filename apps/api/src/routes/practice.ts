@@ -16,7 +16,16 @@ import type {
   XingceModuleCode,
 } from '@ncse/shared'
 import { createDb, type DbClient } from '../db'
-import { modules, practiceRecords, practiceSessions, questions, reinforceQueue, wrongBook } from '../db/schema'
+import {
+  modules,
+  practiceRecords,
+  practiceSessions,
+  questionAiAnalysis,
+  questionGroups,
+  questions,
+  reinforceQueue,
+  wrongBook,
+} from '../db/schema'
 import { requireAuth } from '../auth/middleware'
 import { applyMasteryIncrements } from './mastery-machine'
 import { projectRichContent } from './rich-content-project'
@@ -62,6 +71,18 @@ const SESSION_NOT_FOUND_MESSAGE = '会话不存在'
 
 /** durationMs 合法上限（毫秒）：24 小时，防把时间戳等荒谬值当用时落库 */
 const MAX_DURATION_MS = 24 * 60 * 60 * 1000
+
+/** D1 单次查询绑定参数分批上限（保留非 inArray 参数余量，避免超 100 上限） */
+const D1_PARAM_BATCH_SIZE = 90
+
+/** 按固定批大小切分列表 */
+function chunked<T>(list: readonly T[], size: number): T[][] {
+  const chunks: T[][] = []
+  for (let i = 0; i < list.length; i += size) {
+    chunks.push(list.slice(i, i + size))
+  }
+  return chunks
+}
 
 /** 解析 JSON 请求体；不可解析（非 JSON / 非法编码）抛 400（与 auth.ts 同构） */
 async function readJsonBody(c: Context<AppEnv>): Promise<unknown> {
@@ -133,10 +154,11 @@ function parseCreateRequest(body: unknown): ParsedCreateRequest {
 }
 
 /**
- * 抽题（T1-08 共识策略，两条查询实现，题目序 = 抽取序——未做过的在前）：
- * 1. 未做过优先：该模块题目中 NOT EXISTS 该用户 practice_records，随机取 count 道；
- * 2. 不足补齐：shortfall = count - 已取数，再取「做过」的题，
- *    按最近作答时间最旧优先（MAX(practice_records.created_at) ASC）随机并列。
+ * 抽题（T1-08 共识策略 + T3.5-01a 题组连抽不打散）：
+ * 1. 未做过优先：该模块题目中 NOT EXISTS 该用户 practice_records，随机取候选；
+ * 2. 不足补齐：再取「做过」的题，按最近作答时间最旧优先；
+ * 3. 若候选包含带 groupId 的题组（如资料分析/篇章阅读），将同组题目按 id 升序整组连排，
+ *    避免把同材料小题拆散，并严格保证最终题数不超过 count。
  */
 async function selectQuestionIds(
   db: DbClient,
@@ -145,7 +167,7 @@ async function selectQuestionIds(
   count: number,
 ): Promise<number[]> {
   const freshRows = await db
-    .select({ id: questions.id })
+    .select({ id: questions.id, groupId: questions.groupId })
     .from(questions)
     .where(
       and(
@@ -160,12 +182,12 @@ async function selectQuestionIds(
     )
     .orderBy(sql`RANDOM()`)
     .limit(count)
-  const selected = freshRows.map((row) => row.id)
 
-  const shortfall = count - selected.length
+  const candidates: Array<{ id: number; groupId: number | null }> = [...freshRows]
+  const shortfall = count - candidates.length
   if (shortfall > 0) {
     const doneRows = await db
-      .select({ id: questions.id })
+      .select({ id: questions.id, groupId: questions.groupId })
       .from(questions)
       .innerJoin(
         practiceRecords,
@@ -175,29 +197,135 @@ async function selectQuestionIds(
       .groupBy(questions.id)
       .orderBy(asc(sql`MAX(${practiceRecords.createdAt})`), sql`RANDOM()`)
       .limit(shortfall)
-    selected.push(...doneRows.map((row) => row.id))
+    candidates.push(...doneRows)
+  }
+
+  // 纯独立题快速路径：零额外查询，与原行为完全一致
+  const groupIds = [...new Set(candidates.map((row) => row.groupId).filter((gid): gid is number => gid !== null))]
+  if (groupIds.length === 0) {
+    return candidates.map((row) => row.id)
+  }
+
+  // 拉取命中的全部题组成员（同组内按 id 升序连续排列）
+  const groupMembers = new Map<number, number[]>()
+  for (const batch of chunked(groupIds, D1_PARAM_BATCH_SIZE)) {
+    const memberRows = await db
+      .select({ id: questions.id, groupId: questions.groupId })
+      .from(questions)
+      .where(inArray(questions.groupId, batch))
+      .orderBy(asc(questions.id))
+    for (const member of memberRows) {
+      if (member.groupId === null) continue
+      const list = groupMembers.get(member.groupId) ?? []
+      list.push(member.id)
+      groupMembers.set(member.groupId, list)
+    }
+  }
+
+  const selected: number[] = []
+  const selectedSet = new Set<number>()
+  const seenGroups = new Set<number>()
+  const deferred: number[][] = []
+
+  for (const row of candidates) {
+    if (selected.length >= count) break
+    if (row.groupId === null) {
+      if (!selectedSet.has(row.id)) {
+        selectedSet.add(row.id)
+        selected.push(row.id)
+      }
+      continue
+    }
+    if (seenGroups.has(row.groupId)) continue
+    seenGroups.add(row.groupId)
+    const members = (groupMembers.get(row.groupId) ?? [row.id]).filter((id) => !selectedSet.has(id))
+    if (members.length === 0) continue
+    if (selected.length + members.length <= count) {
+      for (const memberId of members) {
+        selectedSet.add(memberId)
+        selected.push(memberId)
+      }
+    } else {
+      deferred.push(members)
+    }
+  }
+
+  // 尚有空位时按序补齐被延迟的大组（同组内仍保持相邻）
+  for (const members of deferred) {
+    if (selected.length >= count) break
+    for (const memberId of members) {
+      if (selected.length >= count) break
+      if (!selectedSet.has(memberId)) {
+        selectedSet.add(memberId)
+        selected.push(memberId)
+      }
+    }
   }
   return selected
 }
 
-/** 题目行的对外投影输入（GET/POST 共用；answer/analysis 刻意不取——服务端判分共识） */
+/** 题目行的对外投影输入（GET/POST 共用；answer/analysis 不在此取——未答题防泄题） */
 interface QuestionRow {
   id: number
   kind: QuestionKind
+  groupId: number | null
+  material: RichContent | null
   stem: RichContent
   options: QuestionOption[]
 }
 
-/** 按 questionIds 批量取题目行，映射 id → 行（缺失的悬空 id 由调用方跳过） */
+/** 按 questionIds 批量取题目行（含所属题组材料），映射 id → 行（缺失的悬空 id 由调用方跳过） */
 async function fetchQuestionRows(db: DbClient, questionIds: number[]): Promise<Map<number, QuestionRow>> {
-  if (questionIds.length === 0) {
-    return new Map()
+  const map = new Map<number, QuestionRow>()
+  for (const batch of chunked(questionIds, D1_PARAM_BATCH_SIZE)) {
+    const rows = await db
+      .select({
+        id: questions.id,
+        kind: questions.kind,
+        groupId: questions.groupId,
+        material: questionGroups.material,
+        stem: questions.stem,
+        options: questions.options,
+      })
+      .from(questions)
+      .leftJoin(questionGroups, eq(questionGroups.id, questions.groupId))
+      .where(inArray(questions.id, batch))
+    for (const row of rows) {
+      map.set(row.id, row)
+    }
   }
-  const rows = await db
-    .select({ id: questions.id, kind: questions.kind, stem: questions.stem, options: questions.options })
-    .from(questions)
-    .where(inArray(questions.id, questionIds))
-  return new Map(rows.map((row) => [row.id, row]))
+  return map
+}
+
+/** 已答题目回看所需的答案与解析（含 AI 解析增强层） */
+interface AnsweredSolutionRow {
+  answer: string
+  analysis: RichContent
+  aiAnalysis: string | null
+}
+
+/** 仅针对已答题目批量取答案与解析，未答题绝不查询/下发 */
+async function fetchAnsweredSolutions(
+  db: DbClient,
+  answeredQuestionIds: number[],
+): Promise<Map<number, AnsweredSolutionRow>> {
+  const map = new Map<number, AnsweredSolutionRow>()
+  for (const batch of chunked(answeredQuestionIds, D1_PARAM_BATCH_SIZE)) {
+    const rows = await db
+      .select({
+        id: questions.id,
+        answer: questions.answer,
+        analysis: questions.analysis,
+        aiAnalysis: questionAiAnalysis.content,
+      })
+      .from(questions)
+      .leftJoin(questionAiAnalysis, eq(questionAiAnalysis.questionId, questions.id))
+      .where(inArray(questions.id, batch))
+    for (const row of rows) {
+      map.set(row.id, { answer: row.answer, analysis: row.analysis, aiAnalysis: row.aiAnalysis ?? null })
+    }
+  }
+  return map
 }
 
 /**
@@ -209,13 +337,13 @@ interface GradingQuestionRow {
   moduleCode: XingceModuleCode | null
   answer: string
   analysis: RichContent
+  aiAnalysis: string | null
   options: QuestionOption[]
 }
 
 /**
  * 取单题判分行（undefined = 悬空 id：清单内 id 但题目行已被内容重删的罕见态）。
- * leftJoin modules 取题目所属模块 code：模块行随题目级联删（悬空题在行存在校验已 404，
- * 理论恒命中；防御性容 null——moduleCode null 时 reinforce 会话亦不判超时）。
+ * leftJoin modules 取题目所属模块 code，leftJoin questionAiAnalysis 取 AI 解析增强层。
  */
 async function fetchGradingQuestionRow(db: DbClient, questionId: number): Promise<GradingQuestionRow | undefined> {
   const rows = await db
@@ -223,15 +351,17 @@ async function fetchGradingQuestionRow(db: DbClient, questionId: number): Promis
       moduleCode: modules.code,
       answer: questions.answer,
       analysis: questions.analysis,
+      aiAnalysis: questionAiAnalysis.content,
       options: questions.options,
     })
     .from(questions)
     .leftJoin(modules, eq(modules.id, questions.moduleId))
+    .leftJoin(questionAiAnalysis, eq(questionAiAnalysis.questionId, questions.id))
     .where(eq(questions.id, questionId))
   const row = rows[0]
-  // modules.code 库层为无域类型的 TEXT（M1 内容域即行测模块编码），读取处按域值断言
-  //（与 practice_sessions.moduleCode 的 $type<XingceModuleCode> 同一约定，见 wrong-book.ts）
-  return row === undefined ? undefined : { ...row, moduleCode: row.moduleCode as XingceModuleCode | null }
+  return row === undefined
+    ? undefined
+    : { ...row, moduleCode: row.moduleCode as XingceModuleCode | null, aiAnalysis: row.aiAnalysis ?? null }
 }
 
 /** 会话内已答回显投影（PracticeAnsweredInfo 的库侧形状） */
@@ -253,45 +383,45 @@ async function fetchLatestRecordsByQuestion(
   questionIds: number[],
 ): Promise<Map<number, AnsweredRecord>> {
   const map = new Map<number, AnsweredRecord>()
-  if (questionIds.length === 0) {
-    return map
-  }
-  const rows = await db
-    .select({
-      questionId: practiceRecords.questionId,
-      answer: practiceRecords.answer,
-      isCorrect: practiceRecords.isCorrect,
-      isTimeout: practiceRecords.isTimeout,
-      durationMs: practiceRecords.durationMs,
-    })
-    .from(practiceRecords)
-    .where(
-      and(
-        eq(practiceRecords.userId, userId),
-        // practice_records.session_id 挂 practice_sessions.id 的字符串形式（ADR-0009 两表衔接形态）
-        eq(practiceRecords.sessionId, String(sessionId)),
-        inArray(practiceRecords.questionId, questionIds),
-      ),
-    )
-    .orderBy(asc(practiceRecords.createdAt), asc(practiceRecords.id))
-  // 升序遍历逐题覆盖：同题多条时最终保留 created_at/id 最大（最近）的一条
-  for (const row of rows) {
-    map.set(row.questionId, {
-      answer: row.answer,
-      isCorrect: row.isCorrect,
-      isTimeout: row.isTimeout,
-      durationMs: row.durationMs,
-    })
+  for (const batch of chunked(questionIds, D1_PARAM_BATCH_SIZE)) {
+    const rows = await db
+      .select({
+        questionId: practiceRecords.questionId,
+        answer: practiceRecords.answer,
+        isCorrect: practiceRecords.isCorrect,
+        isTimeout: practiceRecords.isTimeout,
+        durationMs: practiceRecords.durationMs,
+      })
+      .from(practiceRecords)
+      .where(
+        and(
+          eq(practiceRecords.userId, userId),
+          // practice_records.session_id 挂 practice_sessions.id 的字符串形式（ADR-0009 两表衔接形态）
+          eq(practiceRecords.sessionId, String(sessionId)),
+          inArray(practiceRecords.questionId, batch),
+        ),
+      )
+      .orderBy(asc(practiceRecords.createdAt), asc(practiceRecords.id))
+    // 升序遍历逐题覆盖：同题多条时最终保留 created_at/id 最大（最近）的一条
+    for (const row of rows) {
+      map.set(row.questionId, {
+        answer: row.answer,
+        isCorrect: row.isCorrect,
+        isTimeout: row.isTimeout,
+        durationMs: row.durationMs,
+      })
+    }
   }
   return map
 }
 
-/** 题目行 → PracticeQuestionDto 列表：序 = questionIds 序，answered 挂续做回显（无记录 null）；
+/** 题目行 → PracticeQuestionDto 列表：序 = questionIds 序，answered 挂续做回显（已答题附答案与解析）；
  * 图片段投影复用共享 rich-content-project.ts（T2-01b 抽出，练习与模考两域共用） */
 function toQuestionDtos(
   questionIds: number[],
   questionRows: Map<number, QuestionRow>,
   records: Map<number, AnsweredRecord>,
+  solutions: Map<number, AnsweredSolutionRow>,
   requestUrl: string,
 ): PracticeQuestionDto[] {
   const dtos: PracticeQuestionDto[] = []
@@ -301,7 +431,9 @@ function toQuestionDtos(
     if (row === undefined) {
       continue
     }
-    dtos.push({
+    const record = records.get(id)
+    const solution = record === undefined ? undefined : solutions.get(id)
+    const dto: PracticeQuestionDto = {
       id: row.id,
       kind: row.kind,
       stem: projectRichContent(row.stem, requestUrl),
@@ -309,8 +441,25 @@ function toQuestionDtos(
         key: option.key,
         content: projectRichContent(option.content, requestUrl),
       })),
-      answered: records.get(id) ?? null,
-    })
+      answered:
+        record === undefined
+          ? null
+          : {
+              ...record,
+              ...(solution === undefined
+                ? {}
+                : {
+                    correctAnswer: solution.answer,
+                    analysis: projectRichContent(solution.analysis, requestUrl),
+                    aiAnalysis: solution.aiAnalysis,
+                  }),
+            },
+    }
+    if (row.groupId !== null && row.material !== null) {
+      dto.groupId = row.groupId
+      dto.material = projectRichContent(row.material, requestUrl)
+    }
+    dtos.push(dto)
   }
   return dtos
 }
@@ -432,7 +581,7 @@ practiceRoute.post('/sessions', async (c) => {
     status: session.status,
     total: questionIds.length,
     answeredCount: 0,
-    questions: toQuestionDtos(questionIds, questionRows, new Map(), c.req.url),
+    questions: toQuestionDtos(questionIds, questionRows, new Map(), new Map(), c.req.url),
   }
   return c.json(body, 201)
 })
@@ -461,6 +610,7 @@ practiceRoute.get('/sessions/:id', async (c) => {
   const questionIds = session.questionIds
   const questionRows = await fetchQuestionRows(db, questionIds)
   const records = await fetchLatestRecordsByQuestion(db, authUser.id, session.id, questionIds)
+  const solutions = await fetchAnsweredSolutions(db, [...records.keys()])
   const body: PracticeSessionDetail = {
     id: session.id,
     mode: session.mode,
@@ -469,7 +619,7 @@ practiceRoute.get('/sessions/:id', async (c) => {
     total: questionIds.length,
     // 已答题目去重数 = 该会话落在题目清单内的最近记录条数（Map 以 questionId 为键天然去重）
     answeredCount: records.size,
-    questions: toQuestionDtos(questionIds, questionRows, records, c.req.url),
+    questions: toQuestionDtos(questionIds, questionRows, records, solutions, c.req.url),
   }
   return c.json(body, 200)
 })
@@ -486,14 +636,14 @@ practiceRoute.get('/sessions', async (c) => {
     // id 倒序兜底：同毫秒插入的并列会话保持稳定序（createdAt 为毫秒精度 ISO 文本）
     .orderBy(desc(practiceSessions.createdAt), desc(practiceSessions.id))
 
-  // 会话内已答题目数：practice_records 按 session 聚合去重题目数（sessionId 为 TEXT 衔接形态）
+  // 会话内已答题目数：practice_records 按 session 聚合去重题目数（分批防超 D1 100 绑定参数上限）
   const answeredCounts = new Map<string, number>()
-  if (sessions.length > 0) {
-    const sessionIdStrings = sessions.map((session) => String(session.id))
+  const sessionIdStrings = sessions.map((session) => String(session.id))
+  for (const batch of chunked(sessionIdStrings, D1_PARAM_BATCH_SIZE)) {
     const countRows = await db
       .select({ sessionId: practiceRecords.sessionId, answered: countDistinct(practiceRecords.questionId) })
       .from(practiceRecords)
-      .where(and(eq(practiceRecords.userId, authUser.id), inArray(practiceRecords.sessionId, sessionIdStrings)))
+      .where(and(eq(practiceRecords.userId, authUser.id), inArray(practiceRecords.sessionId, batch)))
       .groupBy(practiceRecords.sessionId)
     for (const row of countRows) {
       if (row.sessionId !== null) {
@@ -630,6 +780,7 @@ practiceRoute.post('/sessions/:id/answers', async (c) => {
     isTimeout,
     correctAnswer: questionRow.answer,
     analysis: projectRichContent(questionRow.analysis, c.req.url),
+    aiAnalysis: questionRow.aiAnalysis,
     wrongBook: wrongBookContext,
     sessionStatus,
   }

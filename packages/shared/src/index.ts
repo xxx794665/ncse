@@ -133,6 +133,8 @@ export interface AuthUser {
 export interface RegisterRequest {
   username: string
   password: string
+  /** 可选注册邀请码：后端配置 REGISTRATION_INVITE_CODE 时必填 */
+  inviteCode?: string
 }
 
 /** POST /api/auth/login 请求体 */
@@ -201,12 +203,17 @@ export interface PracticeAnsweredInfo {
   isTimeout: boolean
   /** 本题用时（毫秒） */
   durationMs: number
+  /** 正确答案（续做回显时仅对已答题下发，未答题不泄题） */
+  correctAnswer?: string
+  /** 官方解析富片段（图片段 path 已投影 URL；续做回显仅对已答题下发） */
+  analysis?: RichContent
+  /** 题目 AI 解析（纯文本增强层，无则 null） */
+  aiAnalysis?: string | null
 }
 
 /**
  * 练习会话内的题目视图。
- * 不含答案与解析（服务端判分共识，见 ADR-0009 与任务索引 T1-08 拆片：
- * answer/analysis 仅在判分响应中回发）；
+ * 未答题不含答案与解析（服务端判分共识，见 ADR-0009）；已答题在 answered 内附带回看解析。
  * 图片段 path 已投影为可渲染绝对 URL（/api/img/<键>，图片端点 T1-08d），text 段原样。
  */
 export interface PracticeQuestionDto {
@@ -214,6 +221,10 @@ export interface PracticeQuestionDto {
   id: number
   /** 题目类型（M1 仅 'single_choice'） */
   kind: QuestionKind
+  /** 所属题组 id（仅带材料题组存在，无题组省略） */
+  groupId?: number
+  /** 题组材料富片段（图片段 path 已投影 URL；仅带材料题组存在，无题组省略） */
+  material?: RichContent
   /** 题干富片段（图片段 path 已投影 URL） */
   stem: RichContent
   /** 选项数组（含选项键；content 图片段 path 已投影 URL） */
@@ -300,6 +311,8 @@ export interface SubmitPracticeAnswerResponse {
   correctAnswer: string
   /** 解析富片段（图片段 path 已投影 URL） */
   analysis: RichContent
+  /** 题目 AI 解析（纯文本增强层，无则 null） */
+  aiAnalysis?: string | null
   /** 错题本上下文（null = 不在册且答对） */
   wrongBook: WrongBookContext | null
   /** 判分后的会话状态（全部作答完成则 'finished'，否则保持原值，ADR-0009） */
@@ -486,6 +499,7 @@ export interface StatsSummaryResponse {
 }
 
 export * from './blueprint.js'
+export * from './essay.js'
 export * from './knowledge-tree.js'
 export * from './mastery.js'
 export * from './mock.js'

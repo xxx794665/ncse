@@ -41,7 +41,7 @@ export interface AuthContextValue {
   /** 登录：成功写 token + user；失败抛 ApiError 由表单展示 */
   login: (username: string, password: string) => Promise<void>
   /** 注册：成功即登录态（写 token + user）；失败抛 ApiError 由表单展示 */
-  register: (username: string, password: string) => Promise<void>
+  register: (username: string, password: string, inviteCode?: string) => Promise<void>
   /** 登出：清 token + user（JWT 无吊销，客户端丢弃即登出）；受保护页由守卫自动重定向 */
   logout: () => void
 }
@@ -113,8 +113,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('authenticated')
   }, [])
 
-  const register = useCallback(async (username: string, password: string) => {
-    const res = await registerApi({ username, password })
+  const register = useCallback(async (username: string, password: string, inviteCode?: string) => {
+    const trimmedCode = inviteCode?.trim()
+    const res = await registerApi(
+      trimmedCode ? { username, password, inviteCode: trimmedCode } : { username, password },
+    )
     setAuthToken(res.token)
     setUser(res.user)
     setStatus('authenticated')

@@ -1,13 +1,18 @@
 import { Hono } from 'hono'
 import type { AppEnv } from '../types'
 import { authRoute } from './auth'
+import { briefsRoute } from './briefs'
+import { essayRoute } from './essay'
 import { favoritesRoute } from './favorites'
 import { imgRoute } from './img'
+import { ingestRoute } from './ingest'
 import { knowledgeRoute } from './knowledge'
+import { materialsRoute } from './materials'
 import { mockRoute } from './mock'
 import { papersRoute } from './papers'
 import { practiceRoute } from './practice'
 import { reinforceRoute } from './reinforce'
+import { settingsRoute } from './settings'
 import { statsRoute } from './stats'
 import { wrongBookRoute } from './wrong-book'
 
@@ -70,3 +75,18 @@ apiRoute.route('/knowledge', knowledgeRoute)
 
 // 需加强清单域：全端点 requireAuth（子路由内部 use），全自动队列口径（M3 D5）见 reinforceRoute 文件头
 apiRoute.route('/reinforce', reinforceRoute)
+
+// M4 应用设置（AI 设置，加密存 D1、掩码回显，ADR-0005 / ADR-0015）
+apiRoute.route('/settings', settingsRoute)
+
+// M4 申论作答、自评、AI 批改与参考答案（ADR-0015）
+apiRoute.route('/essay', essayRoute)
+
+// M4 每日国内及河北时政简报（ADR-0015）
+apiRoute.route('/briefs', briefsRoute)
+
+// M4 个人申论素材本（从时政一键收藏 + 手记，ADR-0015）
+apiRoute.route('/materials', materialsRoute)
+
+// M4 受保护 HTTP 入库端点（独立 INGEST_TOKEN 鉴权，幂等 upsert，ADR-0015）
+apiRoute.route('/ingest', ingestRoute)

@@ -753,11 +753,12 @@ describe('交卷判分与成绩单（T2-01b）', () => {
       timeoutCount: 0,
       totalDurationMs: 11_000,
     })
-    // 逐题项 = 快照序，未答题 answer/isCorrect null、用时 0
+    const defaultSolution = { correctAnswer: 'B', analysis: [{ type: 'text', text: '解析' }], aiAnalysis: null }
+    // 逐题项 = 快照序，未答题 answer/isCorrect null、用时 0；已交卷成绩单附带正确答案与解析
     expect(questionList(body)).toEqual([
-      { questionId: politicalId, moduleCode: 'political_theory', answer: 'B', isCorrect: true, isTimeout: false, durationMs: 5_000 },
-      { questionId: commonId, moduleCode: 'common_sense', answer: 'A', isCorrect: false, isTimeout: false, durationMs: 6_000 },
-      { questionId: judgementId, moduleCode: 'judgement', answer: null, isCorrect: null, isTimeout: false, durationMs: 0 },
+      { questionId: politicalId, moduleCode: 'political_theory', answer: 'B', isCorrect: true, isTimeout: false, durationMs: 5_000, ...defaultSolution },
+      { questionId: commonId, moduleCode: 'common_sense', answer: 'A', isCorrect: false, isTimeout: false, durationMs: 6_000, ...defaultSolution },
+      { questionId: judgementId, moduleCode: 'judgement', answer: null, isCorrect: null, isTimeout: false, durationMs: 0, ...defaultSolution },
     ])
 
     // 判分落库（库内断言）：isCorrect 落值、isTimeout notNull 落 false
@@ -1098,12 +1099,13 @@ describe('交卷判分与成绩单（T2-01b）', () => {
         'totalDurationMs',
       ])
     }
+    const defaultSolution = { correctAnswer: 'B', analysis: [{ type: 'text', text: '解析' }], aiAnalysis: null }
     expect(questionList(body)).toEqual([
-      { questionId: politicalFirstId, moduleCode: 'political_theory', answer: 'B', isCorrect: true, isTimeout: false, durationMs: 4_000 },
-      { questionId: commonFirstId, moduleCode: 'common_sense', answer: 'B', isCorrect: true, isTimeout: false, durationMs: 3_000 },
-      { questionId: politicalSecondId, moduleCode: 'political_theory', answer: 'A', isCorrect: false, isTimeout: false, durationMs: 5_000 },
-      { questionId: commonSecondId, moduleCode: 'common_sense', answer: 'A', isCorrect: false, isTimeout: true, durationMs: 25_000 },
-      { questionId: judgementId, moduleCode: 'judgement', answer: null, isCorrect: null, isTimeout: false, durationMs: 0 },
+      { questionId: politicalFirstId, moduleCode: 'political_theory', answer: 'B', isCorrect: true, isTimeout: false, durationMs: 4_000, ...defaultSolution },
+      { questionId: commonFirstId, moduleCode: 'common_sense', answer: 'B', isCorrect: true, isTimeout: false, durationMs: 3_000, ...defaultSolution },
+      { questionId: politicalSecondId, moduleCode: 'political_theory', answer: 'A', isCorrect: false, isTimeout: false, durationMs: 5_000, ...defaultSolution },
+      { questionId: commonSecondId, moduleCode: 'common_sense', answer: 'A', isCorrect: false, isTimeout: true, durationMs: 25_000, ...defaultSolution },
+      { questionId: judgementId, moduleCode: 'judgement', answer: null, isCorrect: null, isTimeout: false, durationMs: 0, ...defaultSolution },
     ])
   })
 

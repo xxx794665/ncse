@@ -27,6 +27,9 @@ import { NotFoundPage, PlaceholderPage } from './features/placeholder/placeholde
 import { PracticePage } from './features/practice/practice-page'
 import { PracticeSessionPage } from './features/practice/session-page'
 import { ReviewPage } from './features/review/review-page'
+import { SettingsPage } from './features/settings/settings-page'
+import { ShenlunPage } from './features/shenlun/shenlun-page'
+import { ShenlunSessionPage } from './features/shenlun/shenlun-session-page'
 import { StatsPage } from './features/stats/stats-page'
 import './app.css'
 
@@ -110,6 +113,36 @@ export function App() {
             }
             if (route.kind === 'stats') {
               const page = <StatsPage />
+              return (
+                <Route
+                  key={route.key}
+                  path={route.path}
+                  element={route.requiresAuth ? <RequireAuth>{page}</RequireAuth> : page}
+                />
+              )
+            }
+            if (route.kind === 'shenlun') {
+              const page = <ShenlunPage />
+              return (
+                <Route
+                  key={route.key}
+                  path={route.path}
+                  element={route.requiresAuth ? <RequireAuth>{page}</RequireAuth> : page}
+                />
+              )
+            }
+            if (route.kind === 'shenlun-session') {
+              const page = <ShenlunSessionPage />
+              return (
+                <Route
+                  key={route.key}
+                  path={route.path}
+                  element={route.requiresAuth ? <RequireAuth>{page}</RequireAuth> : page}
+                />
+              )
+            }
+            if (route.kind === 'settings') {
+              const page = <SettingsPage />
               return (
                 <Route
                   key={route.key}

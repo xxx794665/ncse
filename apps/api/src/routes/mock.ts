@@ -39,6 +39,8 @@ import {
   mockSessions,
   modules,
   papers,
+  questionAiAnalysis,
+  questionGroups,
   questionPapers,
   questions,
   subjects,
@@ -174,12 +176,13 @@ interface MockQuestionRow {
   id: number
   moduleCode: XingceModuleCode
   kind: QuestionKind
+  groupId: number | null
+  material: RichContent | null
   stem: RichContent
   options: QuestionOption[]
 }
 
-/** 按题目清单批量取题目行并映射 id → 行（innerJoin modules 取 moduleCode；
- * 模块行随内容重删级联删题，悬空 id 由调用方跳过。
+/** 按题目清单批量取题目行并映射 id → 行（innerJoin modules 取 moduleCode，leftJoin questionGroups 取材料；
  * 整卷 100+ 题 → inArray 分批（D1 100 绑定参数上限，见 D1_PARAM_BATCH_SIZE），多批结果合并） */
 async function fetchQuestionRows(db: DbClient, questionIds: number[]): Promise<Map<number, MockQuestionRow>> {
   const map = new Map<number, MockQuestionRow>()
@@ -189,19 +192,17 @@ async function fetchQuestionRows(db: DbClient, questionIds: number[]): Promise<M
         id: questions.id,
         moduleCode: modules.code,
         kind: questions.kind,
+        groupId: questions.groupId,
+        material: questionGroups.material,
         stem: questions.stem,
         options: questions.options,
       })
       .from(questions)
       .innerJoin(modules, eq(modules.id, questions.moduleId))
+      .leftJoin(questionGroups, eq(questionGroups.id, questions.groupId))
       .where(inArray(questions.id, batch))
     for (const row of rows) {
-      map.set(
-        row.id,
-        // modules.code 库层为无域类型的 TEXT（M1 内容域即行测模块编码），读取处按域值断言
-        //（与 practice_sessions.moduleCode 的 $type<XingceModuleCode> 同一约定，见 wrong-book.ts）
-        { ...row, moduleCode: row.moduleCode as XingceModuleCode },
-      )
+      map.set(row.id, { ...row, moduleCode: row.moduleCode as XingceModuleCode })
     }
   }
   return map
@@ -281,7 +282,7 @@ function toQuestionDtos(
     if (row === undefined) {
       continue
     }
-    dtos.push({
+    const dto: MockQuestionDto = {
       id: row.id,
       moduleCode: row.moduleCode,
       kind: row.kind,
@@ -291,35 +292,47 @@ function toQuestionDtos(
         content: projectRichContent(option.content, requestUrl),
       })),
       answered: answeredByQuestion.get(id) ?? null,
-    })
+    }
+    if (row.groupId !== null && row.material !== null) {
+      dto.groupId = row.groupId
+      dto.material = projectRichContent(row.material, requestUrl)
+    }
+    dtos.push(dto)
   }
   return dtos
 }
 
-/** 交卷判分/成绩单共用的题目行投影（answer 判分比对，moduleCode 模块归属与超时推导；
- * 成绩单只消费 moduleCode——answer 刻意不下发，见 MockReportQuestionItem 边界注释） */
+/** 交卷判分/成绩单共用的题目行投影（含答案、官方解析与 AI 解析） */
 interface GradingQuestionRow {
   moduleCode: XingceModuleCode
   answer: string
+  analysis: RichContent
+  aiAnalysis: string | null
 }
 
-/** 批量取题目判分行（innerJoin modules 取 moduleCode），映射 id → 行；悬空 id 不入映射
- * （模块行随内容重删级联删题——判分与统计由调用方按映射缺失跳过）。
- * 整卷 100+ 题 → inArray 分批（D1 100 绑定参数上限），多批结果合并 */
+/** 批量取题目判分行（innerJoin modules 取 moduleCode，leftJoin questionAiAnalysis 取 AI 解析） */
 async function fetchGradingQuestionRows(db: DbClient, questionIds: number[]): Promise<Map<number, GradingQuestionRow>> {
   const map = new Map<number, GradingQuestionRow>()
   for (const batch of chunked(questionIds, D1_PARAM_BATCH_SIZE)) {
     const rows = await db
-      .select({ id: questions.id, moduleCode: modules.code, answer: questions.answer })
+      .select({
+        id: questions.id,
+        moduleCode: modules.code,
+        answer: questions.answer,
+        analysis: questions.analysis,
+        aiAnalysis: questionAiAnalysis.content,
+      })
       .from(questions)
       .innerJoin(modules, eq(modules.id, questions.moduleId))
+      .leftJoin(questionAiAnalysis, eq(questionAiAnalysis.questionId, questions.id))
       .where(inArray(questions.id, batch))
     for (const row of rows) {
-      map.set(
-        row.id,
-        // modules.code 库层为无域类型的 TEXT，读取处按域值断言（与 fetchQuestionRows 同一约定）
-        { moduleCode: row.moduleCode as XingceModuleCode, answer: row.answer },
-      )
+      map.set(row.id, {
+        moduleCode: row.moduleCode as XingceModuleCode,
+        answer: row.answer,
+        analysis: row.analysis,
+        aiAnalysis: row.aiAnalysis ?? null,
+      })
     }
   }
   return map
@@ -395,6 +408,8 @@ interface ReportAnswerRow {
 async function buildSessionReport(
   db: DbClient,
   session: { id: number; questionIds: number[]; blueprintId: number },
+  requestUrl: string,
+  includeSolutions: boolean,
 ): Promise<MockSessionReport> {
   const questionRows = await fetchGradingQuestionRows(db, session.questionIds)
   const answerRows: ReportAnswerRow[] = await db
@@ -420,14 +435,20 @@ async function buildSessionReport(
       continue
     }
     const answerRow = answerByQuestion.get(id)
-    questions.push({
+    const item: MockReportQuestionItem = {
       questionId: id,
       moduleCode: questionRow.moduleCode,
       answer: answerRow?.answer ?? null,
       isCorrect: answerRow?.isCorrect ?? null,
       isTimeout: answerRow?.isTimeout ?? false,
       durationMs: answerRow?.durationMs ?? 0,
-    })
+    }
+    if (includeSolutions) {
+      item.correctAnswer = questionRow.answer
+      item.analysis = projectRichContent(questionRow.analysis, requestUrl)
+      item.aiAnalysis = questionRow.aiAnalysis
+    }
+    questions.push(item)
 
     summary.total += 1
     let moduleReport = moduleAgg.get(questionRow.moduleCode)
@@ -841,8 +862,20 @@ mockRoute.post('/sessions/:id/submit', async (c) => {
     throw new HTTPException(404, { message: SESSION_NOT_FOUND_MESSAGE })
   }
 
-  // 模考语义：交卷即定卷——submitted/abandoned 均拒（重复交卷拒绝，防判分与错题本重复副作用）
-  if (session.status !== 'in_progress') {
+  // 前置原子锁：在执行任何判分写库前先把 in_progress 翻为 submitted，防并发重复交卷双跑副作用
+  const submittedAt = new Date().toISOString()
+  const locked = await db
+    .update(mockSessions)
+    .set({ status: 'submitted', submittedAt, updatedAt: submittedAt })
+    .where(
+      and(
+        eq(mockSessions.id, session.id),
+        eq(mockSessions.userId, authUser.id),
+        eq(mockSessions.status, 'in_progress'),
+      ),
+    )
+    .returning({ id: mockSessions.id })
+  if (locked.length === 0) {
     throw new HTTPException(400, { message: SESSION_ALREADY_SUBMITTED_MESSAGE })
   }
 
@@ -850,19 +883,18 @@ mockRoute.post('/sessions/:id/submit', async (c) => {
   const questionRows = await fetchGradingQuestionRows(db, session.questionIds)
   const planInfo = await fetchBlueprintPlanInfo(db, session.blueprintId)
 
-  // 逐已作答行统一判分（D4）：取会话全部作答行，answer 为空的行（作答端点只写有答案的行，
-  // 库缺省可空——防御脏数据）与悬空题目 id（mock_answers 挂题目外键级联删，理论不可达）跳过：
-  // - isCorrect = 作答选项键 === 题目答案（单选比对口径，与练习判分一致）；
-  // - isTimeout = durationMs 严格大于蓝图该模块每题秒数 × 1000（等于不超——与练习判分同口径），
-  //   模块不在蓝图映射 → false；
-  // - 逐题 update 落 mock_answers（行数 ≤135 自用可接受；updatedAt 显式给值——同 upsert 惯例）。
   const answerRows = await db
     .select({ questionId: mockAnswers.questionId, answer: mockAnswers.answer, durationMs: mockAnswers.durationMs })
     .from(mockAnswers)
     .where(eq(mockAnswers.sessionId, session.id))
-  const gradedAt = new Date().toISOString()
-  // 掌握度增量收集（M3/T3-01d）：判分循环内逐题收集，循环完成后一次性传入（见循环后调用处）
+  const gradedAt = submittedAt
   const masteryIncrements: MasteryAnswerIncrement[] = []
+  const updateStatements: D1PreparedStatement[] = []
+  const wrongQuestionIds: number[] = []
+  const reinforceItems: Array<{ questionId: number; reason: 'wrong' | 'timeout' }> = []
+
+  const updateAnswerSql =
+    'UPDATE mock_answers SET is_correct = ?, is_timeout = ?, updated_at = ? WHERE session_id = ? AND question_id = ?'
   for (const row of answerRows) {
     if (row.answer === null) {
       continue
@@ -874,43 +906,36 @@ mockRoute.post('/sessions/:id/submit', async (c) => {
     const isCorrect = row.answer === questionRow.answer
     const timeLimitSeconds = planInfo.questionTimeLimits[questionRow.moduleCode]
     const isTimeout = timeLimitSeconds !== undefined && row.durationMs > timeLimitSeconds * 1000
-    await db
-      .update(mockAnswers)
-      .set({ isCorrect, isTimeout, updatedAt: gradedAt })
-      .where(and(eq(mockAnswers.sessionId, session.id), eq(mockAnswers.questionId, row.questionId)))
+    updateStatements.push(
+      c.env.DB.prepare(updateAnswerSql).bind(isCorrect ? 1 : 0, isTimeout ? 1 : 0, gradedAt, session.id, row.questionId),
+    )
     masteryIncrements.push({ questionId: row.questionId, isCorrect, durationMs: row.durationMs })
-
-    // 错题本联动（D8）：仅答错题进状态机（复用共享 wrong-book-machine.ts——答错复活在册/
-    // 新错入册，与专项刷题同一函数同一行为）。判分 true 的题不动错题本：D8「与专项刷题同状态机」
-    // 取保守解释——同指同一个状态机函数与答错行为；练习「答对在册累加 redoCount」是复习闭环语义，
-    // 模考是考试场景、答对不是「重做」，故不联动（未答题同样不动）。
     if (!isCorrect) {
-      await applyWrongBookStateMachine(db, authUser.id, row.questionId, false)
+      wrongQuestionIds.push(row.questionId)
     }
-
-    // 需加强队列联动（M3 D5，复用共享 reinforce-machine.ts，与练习判分同口径汇入）：
-    // 答错或超时（含答对但超时）→ pending 并覆盖 reason。模考仅汇入不做出队：答对且不超时
-    // 不置 resolved——模考是考试场景、答对不是「重做」（与错题本 D8 保守解释同一口径），
-    // 在册 pending 行保守保留，由练习判分答对出队；未答题无作答行，天然不汇入。
     if (!isCorrect || isTimeout) {
-      await ingestReinforce(db, authUser.id, row.questionId, isCorrect ? 'timeout' : 'wrong')
+      reinforceItems.push({ questionId: row.questionId, reason: isCorrect ? 'timeout' : 'wrong' })
     }
   }
 
-  // 掌握度批量汇入（M3/T3-01d，共享实现见 mastery-machine.ts）：判分循环完成后全部已判分答案
-  // 一次性传入——机器内部按知识点聚合，每知识点仅 1 条 upsert（135 题整卷高效，不逐题写库）；
-  // 未作答题不在 masteryIncrements（无 isCorrect 不计）；模考作答计入掌握度、与专项同权重（D4）。
+  // 批量回写 mock_answers（每批 50 条经 D1 batch 一次往返，取代 135 次串行 update）
+  for (const batch of chunked(updateStatements, 50)) {
+    await c.env.DB.batch(batch)
+  }
+
+  // 错题本与需加强联动（仅答错/超时子集）
+  for (const questionId of wrongQuestionIds) {
+    await applyWrongBookStateMachine(db, authUser.id, questionId, false)
+  }
+  for (const item of reinforceItems) {
+    await ingestReinforce(db, authUser.id, item.questionId, item.reason)
+  }
+
+  // 掌握度批量汇入（按知识点聚合，每知识点仅 1 条 upsert）
   await applyMasteryIncrements(db, authUser.id, masteryIncrements)
 
-  // 会话翻 submitted（交卷即定卷；submittedAt 落值；updatedAt 显式给值——不依赖 $onUpdate）
-  const submittedAt = new Date().toISOString()
-  await db
-    .update(mockSessions)
-    .set({ status: 'submitted', submittedAt, updatedAt: submittedAt })
-    .where(eq(mockSessions.id, session.id))
-
-  // 交卷即回成绩单（与 GET report 同形状、逐字段一致——聚合从库现读已落值的判分结果）
-  const body = await buildSessionReport(db, session)
+  // 交卷即回成绩单（已交卷态附带正确答案与解析）
+  const body = await buildSessionReport(db, session, c.req.url, true)
   return c.json(body, 200)
 })
 
@@ -931,12 +956,12 @@ mockRoute.get('/sessions/:id/report', async (c) => {
   }
 
   // 成绩单只对已定卷会话有意义（in_progress 判分未落、聚合无依据）；
-  // submitted/abandoned 均可取（abandoned 未判分 → answered 恒 0，作答内容仍在逐题项回显）
+  // submitted 附带答案解析；abandoned 未判分不下发答案解析
   if (session.status === 'in_progress') {
     throw new HTTPException(400, { message: SESSION_NOT_SUBMITTED_MESSAGE })
   }
 
-  const body = await buildSessionReport(db, session)
+  const body = await buildSessionReport(db, session, c.req.url, session.status === 'submitted')
   return c.json(body, 200)
 })
 

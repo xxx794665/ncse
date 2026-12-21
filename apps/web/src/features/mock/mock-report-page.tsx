@@ -16,7 +16,7 @@
  *   其余失败 → danger 提示条 + 重试（两查询同时重拉）；401 由 api client 全局回调接管
  */
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, CircleCheck, ListChecks, Percent, Timer, TimerOff } from 'lucide-react'
@@ -32,7 +32,15 @@ import {
   fetchMockReportApi,
   fetchMockSessionApi,
 } from '../../api'
-import { Button, Card, EmptyPlaceholder, StatChip, Tag } from '../../components'
+import {
+  Button,
+  Card,
+  EmptyPlaceholder,
+  QuestionCard,
+  RichContentRenderer,
+  StatChip,
+  Tag,
+} from '../../components'
 import type { TagTone } from '../../components'
 import { XINGCE_MODULE_NAMES } from '../practice/modules'
 import { mockQueryKeys } from './mock-query-keys'
@@ -194,13 +202,17 @@ function ModuleReportCard({ module }: { module: MockModuleReport }) {
   )
 }
 
-/** 逐题回顾题钮（纯展示不跳转）：三态填充/描边 + 超时间内环角标，title 悬停明细 */
+/** 逐题回顾题钮（点击展开单题答案与解析）：三态填充/描边 + 超时间内环角标 */
 function ReportQuestionCell({
   index,
   item,
+  selected,
+  onSelect,
 }: {
   index: number
   item: MockReportQuestionItem
+  selected: boolean
+  onSelect: () => void
 }) {
   const state = item.isCorrect === null ? 'unanswered' : item.isCorrect ? 'correct' : 'wrong'
   const stateLabel = state === 'correct' ? '答对' : state === 'wrong' ? '答错' : '未答'
@@ -216,19 +228,28 @@ function ReportQuestionCell({
     'mock-report__cell',
     `mock-report__cell--${state}`,
     item.isTimeout ? 'mock-report__cell--timeout' : '',
+    selected ? 'mock-report__cell--selected' : '',
   ]
     .filter(Boolean)
     .join(' ')
   return (
-    <span className={classNames} title={title} aria-label={title}>
+    <button
+      type="button"
+      className={classNames}
+      title={title}
+      aria-label={title}
+      aria-pressed={selected}
+      onClick={onSelect}
+    >
       {index + 1}
-    </span>
+    </button>
   )
 }
 
 /** 成绩单主体：按会话 id 键控重挂载（路由参数切换时全部页面态重置） */
 function MockReportView({ sessionId }: { sessionId: number }) {
   const navigate = useNavigate()
+  const [selectedQuestionId, setSelectedQuestionId] = useState<number | null>(null)
   const detailQuery = useQuery({
     queryKey: mockQueryKeys.session(sessionId),
     queryFn: () => fetchMockSessionApi(sessionId),
@@ -253,6 +274,16 @@ function MockReportView({ sessionId }: { sessionId: number }) {
 
   // 逐题回顾分组（report.questions 引用随数据就绪变化，分组结果 useMemo 钉住）
   const reviewGroups = useMemo(() => groupReportQuestions(report?.questions ?? []), [report])
+  const detailByQuestionId = useMemo(
+    () => new Map((detail?.questions ?? []).map((q) => [q.id, q])),
+    [detail],
+  )
+  const activeReportEntry = useMemo(() => {
+    if (report === undefined || selectedQuestionId === null) return null
+    const index = report.questions.findIndex((item) => item.questionId === selectedQuestionId)
+    if (index === -1) return null
+    return { index, item: report.questions[index] }
+  }, [report, selectedQuestionId])
 
   const backToSession = () => navigate(`/mock/sessions/${String(sessionId)}`)
   const backToMock = () => navigate('/mock')
@@ -431,12 +462,75 @@ function MockReportView({ sessionId }: { sessionId: number }) {
               </h3>
               <div className="mock-report__grid">
                 {group.items.map(({ index, item }) => (
-                  <ReportQuestionCell key={item.questionId} index={index} item={item} />
+                  <ReportQuestionCell
+                    key={item.questionId}
+                    index={index}
+                    item={item}
+                    selected={selectedQuestionId === item.questionId}
+                    onSelect={() =>
+                      setSelectedQuestionId((prev) =>
+                        prev === item.questionId ? null : item.questionId,
+                      )
+                    }
+                  />
                 ))}
               </div>
             </section>
           ))}
         </Card>
+
+        {activeReportEntry !== null &&
+          (() => {
+            const questionDto = detailByQuestionId.get(activeReportEntry.item.questionId)
+            if (questionDto === undefined) return null
+            const { item, index } = activeReportEntry
+            const hasOfficial = item.analysis !== undefined && item.analysis.length > 0
+            const hasAi =
+              typeof item.aiAnalysis === 'string' && item.aiAnalysis.trim().length > 0
+            return (
+              <div className="mock-report__question-detail">
+                {questionDto.material && questionDto.material.length > 0 && (
+                  <Card title="给定材料">
+                    <RichContentRenderer content={questionDto.material} variant="material" />
+                  </Card>
+                )}
+                <QuestionCard
+                  key={questionDto.id}
+                  index={index + 1}
+                  meta={
+                    <>
+                      <Tag tone="muted">{XINGCE_MODULE_NAMES[item.moduleCode]}</Tag>
+                      {item.isTimeout && <Tag tone="warning">超时</Tag>}
+                    </>
+                  }
+                  stem={<RichContentRenderer content={questionDto.stem} variant="stem" />}
+                  options={questionDto.options.map((option) => ({
+                    key: option.key,
+                    content: <RichContentRenderer content={option.content} variant="option" />,
+                  }))}
+                  selectedKey={item.answer}
+                  correctKey={item.correctAnswer}
+                  graded
+                  analysisDefaultOpen
+                  analysis={
+                    hasOfficial || hasAi ? (
+                      <>
+                        {hasOfficial && item.analysis && (
+                          <RichContentRenderer content={item.analysis} variant="analysis" />
+                        )}
+                        {hasAi && (
+                          <div className="mock-report__ai-analysis">
+                            <p className="mock-report__ai-analysis-title">AI 解析</p>
+                            <p className="mock-report__ai-analysis-body">{item.aiAnalysis}</p>
+                          </div>
+                        )}
+                      </>
+                    ) : undefined
+                  }
+                />
+              </div>
+            )
+          })()}
       </section>
     </div>
   )

@@ -16,6 +16,12 @@ export interface Env {
   JWT_SECRET: string
   /** R2 题目图片桶（bucket_name = ncse-images），对象键为内容寻址键（ADR-0007） */
   IMAGES: R2Bucket
+  /** 可选公网注册邀请码（配置非空值时 /api/auth/register 须校验匹配，防开放注册蹭额度） */
+  REGISTRATION_INVITE_CODE?: string
+  /** AI 设置用户密钥加密主钥（AES-GCM，ADR-0015） */
+  AI_KEY_SECRET?: string
+  /** 受保护 HTTP 入库端点独立令牌（/api/ingest/*，ADR-0015） */
+  INGEST_TOKEN?: string
 }
 
 /**

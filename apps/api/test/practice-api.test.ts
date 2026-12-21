@@ -212,8 +212,24 @@ describe('GET /api/practice/sessions/:id（详情与投影）', () => {
     expect(numberField(body, 'answeredCount')).toBe(2)
     const list = questionList(body)
     expect(list.map((question) => numberField(question, 'id'))).toEqual(ids)
-    expect(list[0].answered).toEqual({ answer: 'C', isCorrect: false, isTimeout: false, durationMs: 9000 })
-    expect(list[1].answered).toEqual({ answer: 'B', isCorrect: true, isTimeout: false, durationMs: 1234 })
+    expect(list[0].answered).toEqual({
+      answer: 'C',
+      isCorrect: false,
+      isTimeout: false,
+      durationMs: 9000,
+      correctAnswer: 'B',
+      analysis: [{ type: 'text', text: '解析' }],
+      aiAnalysis: null,
+    })
+    expect(list[1].answered).toEqual({
+      answer: 'B',
+      isCorrect: true,
+      isTimeout: false,
+      durationMs: 1234,
+      correctAnswer: 'B',
+      analysis: [{ type: 'text', text: '解析' }],
+      aiAnalysis: null,
+    })
     for (const question of list.slice(2)) {
       expect(question.answered).toBeNull()
     }

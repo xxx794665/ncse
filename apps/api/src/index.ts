@@ -14,7 +14,8 @@ app.use(
   '*',
   cors({
     origin: (origin) => (isAllowedOrigin(origin) ? origin : undefined),
-    allowHeaders: ['Authorization', 'Content-Type'],
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Authorization', 'Content-Type', 'X-Ingest-Token'],
   }),
 )
 

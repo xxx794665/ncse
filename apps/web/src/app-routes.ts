@@ -34,6 +34,9 @@ export type AppRouteKind =
   | 'mock-report'
   | 'review'
   | 'stats'
+  | 'shenlun'
+  | 'shenlun-session'
+  | 'settings'
   | 'placeholder'
 
 export interface AppRoute {
@@ -131,12 +134,20 @@ export const APP_ROUTES: AppRoute[] = [
   {
     path: '/shenlun',
     key: 'shenlun',
-    title: '申论',
+    title: '申论 · 时政',
     icon: PenLine,
-    kind: 'placeholder',
-    milestone: 'M4',
-    description: '材料阅读、限时作答、对照自评，以及 AI 批改与 AI 参考答案（功能清单 F4）。',
-    summary: '材料作答、自评与 AI 批改',
+    kind: 'shenlun',
+    requiresAuth: true,
+    summary: '申论作答、AI 批改与每日河北/国内时政',
+  },
+  {
+    path: '/shenlun/sessions/:id',
+    key: 'shenlun-session',
+    title: '申论 · 作答',
+    icon: PenLine,
+    kind: 'shenlun-session',
+    requiresAuth: true,
+    internal: true,
   },
   {
     path: '/plan',
@@ -153,10 +164,8 @@ export const APP_ROUTES: AppRoute[] = [
     key: 'settings',
     title: '应用设置',
     icon: Settings,
-    kind: 'placeholder',
-    milestone: 'M4',
-    description:
-      '应用设置（含 AI 设置）属 M4：账号级偏好与 AI 接口配置（OpenAI 兼容地址 / 密钥 / 模型 / 参数上限），密钥加密存 D1、由后端代理调用（功能清单 F4-3）。',
+    kind: 'settings',
+    requiresAuth: true,
     summary: '偏好与 AI 接口配置',
   },
   {

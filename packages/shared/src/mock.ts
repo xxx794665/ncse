@@ -90,6 +90,10 @@ export interface MockQuestionDto {
   moduleCode: XingceModuleCode
   /** 题目类型（M1 仅 'single_choice'） */
   kind: QuestionKind
+  /** 所属题组 id（仅带材料题组存在，无题组省略） */
+  groupId?: number
+  /** 题组材料富片段（图片段 path 已投影 URL；仅带材料题组存在，无题组省略） */
+  material?: RichContent
   /** 题干富片段（图片段 path 已投影 URL） */
   stem: RichContent
   /** 选项数组（含选项键；content 图片段 path 已投影 URL） */
@@ -237,9 +241,8 @@ export interface MockModuleReport {
 }
 
 /**
- * 模考成绩单逐题项（MockSessionReport.questions 项），供前端对错答题卡回顾。
- * 刻意不含正确答案与解析：交卷后回发正确答案虽合法，但本端点保持克制——
- * 成绩单页要展示解析走既有题目详情或后续需求。
+ * 模考成绩单逐题项（MockSessionReport.questions 项），供前端对错答题卡回顾与交卷后看解析。
+ * 已交卷会话附带 correctAnswer/analysis/aiAnalysis；abandoned 未判分会话不下发解析。
  */
 export interface MockReportQuestionItem {
   /** 题目 id（questions 表主键） */
@@ -254,6 +257,12 @@ export interface MockReportQuestionItem {
   isTimeout: boolean
   /** 本题用时（毫秒；未作答恒 0） */
   durationMs: number
+  /** 正确答案（选项键；仅已交卷成绩单回发） */
+  correctAnswer?: string
+  /** 官方解析富片段（图片段 path 已投影 URL；仅已交卷成绩单回发） */
+  analysis?: RichContent
+  /** 题目 AI 解析（纯文本增强层，无则 null；仅已交卷成绩单回发） */
+  aiAnalysis?: string | null
 }
 
 /**

@@ -119,6 +119,27 @@ function formatClock(totalSeconds: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`
 }
 
+/** 组装官方解析 + 可选 AI 解析展示节点 */
+function renderAnalysisNode(
+  analysis: PracticeQuestionDto['stem'] | undefined,
+  aiAnalysis: string | null | undefined,
+): ReactNode | undefined {
+  const hasOfficial = analysis !== undefined && analysis.length > 0
+  const hasAi = typeof aiAnalysis === 'string' && aiAnalysis.trim().length > 0
+  if (!hasOfficial && !hasAi) return undefined
+  return (
+    <>
+      {hasOfficial && <RichContentRenderer content={analysis} variant="analysis" />}
+      {hasAi && (
+        <div className="session-ai-analysis">
+          <p className="session-ai-analysis__title">AI 解析</p>
+          <p className="session-ai-analysis__body">{aiAnalysis}</p>
+        </div>
+      )}
+    </>
+  )
+}
+
 /** 合并单题视图（优先级见 QuestionView 注释） */
 function buildQuestionView(
   question: PracticeQuestionDto,
@@ -132,7 +153,7 @@ function buildQuestionView(
       correctKey: grade.result.correctAnswer,
       isCorrect: grade.result.isCorrect,
       isTimeout: grade.result.isTimeout,
-      analysis: <RichContentRenderer content={grade.result.analysis} variant="analysis" />,
+      analysis: renderAnalysisNode(grade.result.analysis, grade.result.aiAnalysis),
     }
   }
   const answered = question.answered
@@ -140,12 +161,10 @@ function buildQuestionView(
     return {
       graded: true,
       selectedKey: answered.answer,
-      // 续做回显边界：答对时正确键即所选；答错时正确答案与解析未随 detail 下发，
-      // correctKey 置 undefined（所选显误选态、其余默认态），不伪造数据
-      correctKey: answered.isCorrect ? answered.answer : undefined,
+      correctKey: answered.correctAnswer ?? (answered.isCorrect ? answered.answer : undefined),
       isCorrect: answered.isCorrect,
       isTimeout: answered.isTimeout,
-      analysis: undefined,
+      analysis: renderAnalysisNode(answered.analysis, answered.aiAnalysis),
     }
   }
   return {
@@ -552,6 +571,12 @@ function SessionView({ sessionId }: { sessionId: number }) {
         <p className="session-note" role="status">
           {disposalNote}
         </p>
+      )}
+
+      {currentQuestion.material && currentQuestion.material.length > 0 && (
+        <Card className="session-material" title="给定材料">
+          <RichContentRenderer content={currentQuestion.material} variant="material" />
+        </Card>
       )}
 
       <QuestionCard
