@@ -205,12 +205,14 @@ const TIER1_MEDIA_DOMAINS = [
   'news.cn',
   'xinhuanet.com',
   'people.com.cn',
+  'peopleapp.com',
   'cctv.com',
   'qstheory.cn',
   'gmw.cn',
   'hebei.gov.cn',
   'xiongan.gov.cn',
   'hebnews.cn',
+  'hebei.com.cn',
   'un.org',
   'worldbank.org',
   'openai.com',
@@ -234,6 +236,9 @@ const TIER2_MEDIA_DOMAINS = [
   'caixin.com',
   'yicai.com',
   'stcn.com',
+  'cls.cn',
+  'nbd.com.cn',
+  'zaobao.com',
 ]
 
 function scoreAuthorityHost(hostOrLabel) {
@@ -255,11 +260,12 @@ function getHostname(url) {
 async function resolveRedirectUrl(uri) {
   if (!uri || !uri.includes('grounding-api-redirect')) return uri
   try {
-    const res = await fetch(uri, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(4000) })
+    const res = await fetch(uri, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(4000) })
+    res.body?.cancel?.().catch(() => {})
     const loc = res.headers.get('location')
     if (loc && /^https?:\/\//i.test(loc)) return loc
   } catch {
-    // 解析超时或被目标站拦截时保留原始 grounding redirect 链接，浏览器访问仍可正常 302 跳转
+    // 解析超时或被目标站拦截时保留原始 grounding redirect 链接
   }
   return uri
 }
@@ -359,7 +365,13 @@ async function generateBriefViaGemini({ apiKey, model, briefDate, recentBriefs =
       const text = extractGeminiResponseText(data)
       const groundingSources = await extractGroundingSources(data)
       const normalized = normalizePayload(extractBriefJsonFromText(text), briefDate)
-      const payload = { items: enrichSourceUrls(normalized.items, groundingSources) }
+      // 先把模型直接填入的 grounding-api-redirect 链接解包为大媒体直链，再按大媒体权威度优选回填
+      const unwrappedItems = await Promise.all(
+        normalized.items.map(async (item) =>
+          item.sourceUrl ? { ...item, sourceUrl: await resolveRedirectUrl(item.sourceUrl) } : item,
+        ),
+      )
+      const payload = { items: enrichSourceUrls(unwrappedItems, groundingSources) }
       return {
         payload,
         usage: data.usageMetadata ?? null,
