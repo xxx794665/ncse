@@ -62,8 +62,8 @@ export function buildBriefPrompt(briefDate, recentBriefs = []) {
       "scope": "national | hebei | international | ai",
       "sourceKey": "${briefDate}:national:english-short-slug",
       "title": "准确客观的新闻或政策标题",
-      "sourceName": "权威信源名称（如：新华社、河北省人民政府网、河北日报）",
-      "sourceUrl": "核实后的真实 https 原文链接，无法核实时填 null",
+      "sourceName": "唯一一个最权威的大媒体或官方主信源名称（多信源报道时优先选新华社、人民网、中国政府网、央视网、河北日报、河北省人民政府网、路透社、彭博社、OpenAI/Anthropic官方等，不要拼接多个媒体名）",
+      "sourceUrl": "必须填写该权威大媒体对应的真实 https 原文报道链接（从 Google 搜索结果中直接选取；多源时优先官媒/大媒体链接；仅当搜索结果确实无任何链接时填 null）",
       "summary": "120–220字核心内容、关键数据与政策抓手",
       "shenlunAngles": [
         {
@@ -200,6 +200,131 @@ async function fetchRecentBriefs(apiUrl, ingestToken, days = 7) {
   }
 }
 
+const TIER1_MEDIA_DOMAINS = [
+  'gov.cn',
+  'news.cn',
+  'xinhuanet.com',
+  'people.com.cn',
+  'cctv.com',
+  'qstheory.cn',
+  'gmw.cn',
+  'hebei.gov.cn',
+  'xiongan.gov.cn',
+  'hebnews.cn',
+  'un.org',
+  'worldbank.org',
+  'openai.com',
+  'anthropic.com',
+  'blog.google',
+  'deepmind.google',
+  'deepseek.com',
+]
+
+const TIER2_MEDIA_DOMAINS = [
+  'reuters.com',
+  'bloomberg.com',
+  'apnews.com',
+  'ft.com',
+  'bbc.com',
+  'chinadaily.com.cn',
+  'cnr.cn',
+  'chinanews.com.cn',
+  'stdaily.com',
+  'thepaper.cn',
+  'caixin.com',
+  'yicai.com',
+  'stcn.com',
+]
+
+function scoreAuthorityHost(hostOrLabel) {
+  const s = String(hostOrLabel || '').toLowerCase()
+  if (!s) return 0
+  if (TIER1_MEDIA_DOMAINS.some((d) => s === d || s.endsWith(`.${d}`) || s.includes(d))) return 30
+  if (TIER2_MEDIA_DOMAINS.some((d) => s === d || s.endsWith(`.${d}`) || s.includes(d))) return 20
+  return 0
+}
+
+function getHostname(url) {
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+async function resolveRedirectUrl(uri) {
+  if (!uri || !uri.includes('grounding-api-redirect')) return uri
+  try {
+    const res = await fetch(uri, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(4000) })
+    const loc = res.headers.get('location')
+    if (loc && /^https?:\/\//i.test(loc)) return loc
+  } catch {
+    // 解析超时或被目标站拦截时保留原始 grounding redirect 链接，浏览器访问仍可正常 302 跳转
+  }
+  return uri
+}
+
+async function extractGroundingSources(data) {
+  const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks
+  if (!Array.isArray(chunks) || chunks.length === 0) return []
+  const rawList = chunks
+    .map((c) => ({ uri: c?.web?.uri?.trim() || '', title: c?.web?.title?.trim() || '' }))
+    .filter((c) => /^https?:\/\//i.test(c.uri))
+  const resolved = await Promise.all(
+    rawList.map(async (c) => {
+      const url = await resolveRedirectUrl(c.uri)
+      const host = getHostname(url)
+      return {
+        url,
+        title: c.title,
+        authority: Math.max(scoreAuthorityHost(host), scoreAuthorityHost(c.title)),
+      }
+    }),
+  )
+  return resolved
+}
+
+function bigramOverlapScore(a, b) {
+  const na = normalizeTitle(a)
+  const nb = normalizeTitle(b)
+  if (!na || !nb) return 0
+  const ba = toBigrams(na)
+  const bb = toBigrams(nb)
+  const minSize = Math.min(ba.size, bb.size)
+  if (minSize < 2) return 0
+  let hit = 0
+  for (const g of ba) if (bb.has(g)) hit++
+  return hit / minSize
+}
+
+/** 优先为缺链接或非权威小站链接的条目匹配回填 grounding 中的大媒体原文链接 */
+export function enrichSourceUrls(items, groundingSources = []) {
+  if (groundingSources.length === 0) return items
+  return items.map((item) => {
+    const currentAuth = item.sourceUrl ? scoreAuthorityHost(getHostname(item.sourceUrl)) : 0
+    if (item.sourceUrl && currentAuth >= 20) return item
+
+    let best = null
+    let bestScore = 0
+    for (const src of groundingSources) {
+      const titleSim = bigramOverlapScore(item.title, src.title)
+      const sourceMatch = item.sourceName && src.title && normalizeTitle(src.title).includes(normalizeTitle(item.sourceName)) ? 0.35 : 0
+      const relevance = Math.max(titleSim, sourceMatch)
+      if (relevance < 0.25) continue
+      const score = relevance * 100 + src.authority
+      if (score > bestScore) {
+        bestScore = score
+        best = src
+      }
+    }
+
+    if (best && (!item.sourceUrl || best.authority > currentAuth)) {
+      return { ...item, sourceUrl: best.url }
+    }
+    return item
+  })
+}
+
 async function generateBriefViaGemini({ apiKey, model, briefDate, recentBriefs = [] }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
   const body = {
@@ -232,11 +357,14 @@ async function generateBriefViaGemini({ apiKey, model, briefDate, recentBriefs =
       }
       const data = JSON.parse(raw)
       const text = extractGeminiResponseText(data)
-      const payload = normalizePayload(extractBriefJsonFromText(text), briefDate)
+      const groundingSources = await extractGroundingSources(data)
+      const normalized = normalizePayload(extractBriefJsonFromText(text), briefDate)
+      const payload = { items: enrichSourceUrls(normalized.items, groundingSources) }
       return {
         payload,
         usage: data.usageMetadata ?? null,
         searchQueries: data.candidates?.[0]?.groundingMetadata?.webSearchQueries ?? [],
+        groundingCount: groundingSources.length,
       }
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err))
@@ -317,7 +445,21 @@ function runSelfTest() {
   )
   assert.equal(deduped.kept.length, 1)
   assert.equal(deduped.skipped.length, 1)
-  console.log('✓ generate-daily-brief.mjs 自检通过（北京时间换算、thinking 过滤、跨天去重与 JSON 规范化）')
+  const enriched = enrichSourceUrls(
+    [
+      {
+        title: '十四届全国人大常委会审议人工智能法草案',
+        sourceName: '新华社',
+        sourceUrl: null,
+      },
+    ],
+    [
+      { url: 'https://random-blog.example.com/ai-law', title: '十四届全国人大常委会审议人工智能法草案', authority: 0 },
+      { url: 'https://www.news.cn/politics/20261222/ai-law.html', title: '十四届全国人大常委会审议人工智能法草案-新华网', authority: 30 },
+    ],
+  )
+  assert.equal(enriched[0].sourceUrl, 'https://www.news.cn/politics/20261222/ai-law.html')
+  console.log('✓ generate-daily-brief.mjs 自检通过（北京时间换算、thinking 过滤、跨天去重与大媒体链接优选）')
 }
 
 async function main() {
@@ -365,7 +507,7 @@ async function main() {
   }
 
   console.log(`正在调用 Gemini API（${model} + google_search）采集 ${briefDate} 每日时政...`)
-  const { payload, usage, searchQueries } = await generateBriefViaGemini({ apiKey, model, briefDate, recentBriefs })
+  const { payload, usage, searchQueries, groundingCount } = await generateBriefViaGemini({ apiKey, model, briefDate, recentBriefs })
   const { kept, skipped } = dedupeBriefItems(payload.items, recentBriefs)
   for (const s of skipped) {
     console.log(`⊘ 已去重跳过：「${s.item.title}」（与 ${s.matched.briefDate}「${s.matched.title}」重复）`)
@@ -375,8 +517,10 @@ async function main() {
   const hebeiCount = finalPayload.items.filter((i) => i.scope === 'hebei').length
   const intlCount = finalPayload.items.filter((i) => i.scope === 'international').length
   const aiCount = finalPayload.items.filter((i) => i.scope === 'ai').length
+  const withUrlCount = finalPayload.items.filter((i) => Boolean(i.sourceUrl)).length
   console.log(
     `✓ 生成完成：原始 ${payload.items.length} 条，去重后保留 ${finalPayload.items.length} 条（国内 ${nationalCount} / 河北 ${hebeiCount} / 国际 ${intlCount} / AI ${aiCount}，跳过 ${skipped.length} 条）` +
+      ` | 原文链接 ${withUrlCount}/${finalPayload.items.length}（grounding ${groundingCount}）` +
       ` | 搜索查询 ${searchQueries.length} 次` +
       (usage ? ` | tokens: in=${usage.promptTokenCount ?? '?'} out=${usage.candidatesTokenCount ?? '?'} total=${usage.totalTokenCount ?? '?'}` : ''),
   )
@@ -388,7 +532,7 @@ async function main() {
 
   if (dryRun) {
     for (const item of finalPayload.items) {
-      console.log(`  - [${item.scope}] ${item.title} (${item.sourceName})`)
+      console.log(`  - [${item.scope}] ${item.title} (${item.sourceName}) -> ${item.sourceUrl ?? '无链接'}`)
     }
     console.log('[dry-run] 仅演练校验，未写入数据库')
     return
