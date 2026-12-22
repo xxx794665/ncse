@@ -195,6 +195,12 @@ export const dailyBriefs = sqliteTable(
     shenlunAngles: text('shenlun_angles', { mode: 'json' }).$type<ShenlunAngleItem[]>().notNull(),
     /** 关键词标签 */
     tags: text('tags', { mode: 'json' }).$type<string[]>().notNull(),
+    /** 入库任务来源（如 github_action_schedule / github_action_manual / antigravity_manual） */
+    taskSource: text('task_source'),
+    /** 关联任务 ID（如 GitHub Actions Run ID） */
+    taskId: text('task_id'),
+    /** 关联任务日志链接 */
+    taskUrl: text('task_url'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

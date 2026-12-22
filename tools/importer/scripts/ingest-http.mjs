@@ -124,12 +124,16 @@ export function emitEssaySql(payload) {
 export function emitBriefSql(payload) {
   const lines = ['-- 每日时政简报幂等导入 SQL（由 ingest-http.mjs 生成）']
   for (const item of payload.items) {
+    const taskSource = item.taskSource ?? payload.taskSource ?? null
+    const taskId = item.taskId ?? payload.taskId ?? null
+    const taskUrl = item.taskUrl ?? payload.taskUrl ?? null
     lines.push(
-      `INSERT INTO daily_briefs (brief_date, scope, source_key, title, source_name, source_url, summary, shenlun_angles, tags, updated_at) VALUES (` +
+      `INSERT INTO daily_briefs (brief_date, scope, source_key, title, source_name, source_url, summary, shenlun_angles, tags, task_source, task_id, task_url, updated_at) VALUES (` +
         `${sqlLit(item.briefDate)}, ${sqlLit(item.scope)}, ${sqlLit(item.sourceKey)}, ${sqlLit(item.title)}, ` +
         `${sqlLit(item.sourceName)}, ${sqlLit(item.sourceUrl ?? null)}, ${sqlLit(item.summary)}, ` +
-        `${sqlLit(JSON.stringify(item.shenlunAngles))}, ${sqlLit(JSON.stringify(item.tags ?? []))}, strftime('%Y-%m-%dT%H:%M:%fZ','now')) ` +
-        `ON CONFLICT(source_key) DO UPDATE SET brief_date=excluded.brief_date, scope=excluded.scope, title=excluded.title, source_name=excluded.source_name, source_url=excluded.source_url, summary=excluded.summary, shenlun_angles=excluded.shenlun_angles, tags=excluded.tags, updated_at=excluded.updated_at;`,
+        `${sqlLit(JSON.stringify(item.shenlunAngles))}, ${sqlLit(JSON.stringify(item.tags ?? []))}, ` +
+        `${sqlLit(taskSource)}, ${sqlLit(taskId)}, ${sqlLit(taskUrl)}, strftime('%Y-%m-%dT%H:%M:%fZ','now')) ` +
+        `ON CONFLICT(source_key) DO UPDATE SET brief_date=excluded.brief_date, scope=excluded.scope, title=excluded.title, source_name=excluded.source_name, source_url=excluded.source_url, summary=excluded.summary, shenlun_angles=excluded.shenlun_angles, tags=excluded.tags, task_source=excluded.task_source, task_id=excluded.task_id, task_url=excluded.task_url, updated_at=excluded.updated_at;`,
     )
   }
   return lines.join('\n') + '\n'
@@ -166,6 +170,8 @@ async function runCli() {
       token: { type: 'string' },
       'emit-sql': { type: 'string' },
       'markdown-out': { type: 'string' },
+      'task-source': { type: 'string' },
+      'task-id': { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
     },
   })
@@ -197,6 +203,12 @@ async function runCli() {
     console.log(`申论卷入库成功：${JSON.stringify(result)}`)
   } else {
     validateBriefPayload(json)
+    if (!json.taskSource) {
+      json.taskSource = values['task-source']?.trim() || process.env.TASK_SOURCE?.trim() || 'antigravity_manual'
+    }
+    if (!json.taskId && (values['task-id']?.trim() || process.env.TASK_ID?.trim())) {
+      json.taskId = (values['task-id'] || process.env.TASK_ID).trim()
+    }
     if (values['markdown-out']) {
       const mdAbs = path.resolve(values['markdown-out'])
       fs.mkdirSync(path.dirname(mdAbs), { recursive: true })

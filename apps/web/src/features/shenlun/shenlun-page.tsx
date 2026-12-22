@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import type { BriefScope, DailyBriefDto, EssayNoteDto, EssayPaperSummary } from '@ncse/shared'
+import type { TagTone } from '../../components'
 import {
   ApiError,
   createEssayNoteApi,
@@ -239,6 +240,19 @@ function PapersTab() {
   )
 }
 
+const TASK_SOURCE_META: Record<string, { label: string; tone: TagTone }> = {
+  github_action_schedule: { label: 'GitHub Action 定时', tone: 'info' },
+  github_action_manual: { label: 'GitHub Action 手动', tone: 'primary' },
+  antigravity_auto: { label: 'Antigravity 定时', tone: 'success' },
+  antigravity_manual: { label: 'Antigravity 手动补跑', tone: 'success' },
+  manual_cli: { label: '本地 CLI 补跑', tone: 'warning' },
+}
+
+function getTaskSourceMeta(source: string | null): { label: string; tone: TagTone } {
+  if (!source) return { label: '历史入库', tone: 'muted' }
+  return TASK_SOURCE_META[source] ?? { label: source, tone: 'muted' }
+}
+
 function BriefsTab() {
   const queryClient = useQueryClient()
   const [selectedDate, setSelectedDate] = useState<string>('')
@@ -374,6 +388,30 @@ function BriefsTab() {
                 </div>
               ))}
             </div>
+
+            {(() => {
+              const meta = getTaskSourceMeta(item.taskSource)
+              return (
+                <div className="shenlun-brief-foot">
+                  <Tag tone={meta.tone}>{meta.label}</Tag>
+                  {item.taskId &&
+                    (item.taskUrl ? (
+                      <a
+                        href={item.taskUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shenlun-brief-task-link"
+                        title="查看入库任务日志"
+                      >
+                        任务 #{item.taskId}
+                        <ExternalLink aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <span className="shenlun-brief-task-id">任务 #{item.taskId}</span>
+                    ))}
+                </div>
+              )
+            })()}
           </Card>
         ))}
       </div>

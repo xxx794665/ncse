@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { and, eq } from 'drizzle-orm'
+import { and, desc, eq, gte } from 'drizzle-orm'
 import type {
   BriefScope,
   EssayQuestionType,
@@ -142,7 +142,22 @@ function validatePaperInput(raw: unknown, idx: number): IngestEssayPaperInput {
   }
 }
 
-function validateBriefInput(raw: unknown, idx: number): IngestDailyBriefInput {
+function cleanOptionalText(val: unknown, maxLen: number): string | null {
+  if (typeof val !== 'string') return null
+  const s = val.trim()
+  return s ? s.slice(0, maxLen) : null
+}
+
+function cleanOptionalHttpUrl(val: unknown): string | null {
+  const s = cleanOptionalText(val, 512)
+  return s && /^https?:\/\//i.test(s) ? s : null
+}
+
+function validateBriefInput(
+  raw: unknown,
+  idx: number,
+  defaults?: { taskSource?: string | null; taskId?: string | null; taskUrl?: string | null },
+): IngestDailyBriefInput {
   if (typeof raw !== 'object' || raw === null) {
     throw new HTTPException(400, { message: `items[${idx}] 须为对象` })
   }
@@ -199,6 +214,9 @@ function validateBriefInput(raw: unknown, idx: number): IngestDailyBriefInput {
     summary: b.summary.trim(),
     shenlunAngles: angles,
     tags,
+    taskSource: cleanOptionalText(b.taskSource, 64) ?? defaults?.taskSource ?? null,
+    taskId: cleanOptionalText(b.taskId, 128) ?? defaults?.taskId ?? null,
+    taskUrl: cleanOptionalHttpUrl(b.taskUrl) ?? defaults?.taskUrl ?? null,
   }
 }
 
@@ -320,6 +338,25 @@ ingestRoute.post('/essay-papers', async (c) => {
   return c.json(res, 200)
 })
 
+ingestRoute.get('/daily-briefs/recent', async (c) => {
+  const rawDays = Number(c.req.query('days') ?? 7)
+  const days = Number.isFinite(rawDays) ? Math.min(30, Math.max(1, Math.trunc(rawDays))) : 7
+  const cutoff = new Date(Date.now() - days * 86400 * 1000).toISOString().slice(0, 10)
+  const db = createDb(c.env)
+  const rows = await db
+    .select({
+      briefDate: dailyBriefs.briefDate,
+      sourceKey: dailyBriefs.sourceKey,
+      title: dailyBriefs.title,
+      sourceUrl: dailyBriefs.sourceUrl,
+    })
+    .from(dailyBriefs)
+    .where(gte(dailyBriefs.briefDate, cutoff))
+    .orderBy(desc(dailyBriefs.briefDate), desc(dailyBriefs.id))
+    .limit(80)
+  return c.json({ items: rows }, 200)
+})
+
 ingestRoute.post('/daily-briefs', async (c) => {
   let rawBody: unknown
   try {
@@ -330,11 +367,17 @@ ingestRoute.post('/daily-briefs', async (c) => {
   if (typeof rawBody !== 'object' || rawBody === null || !Array.isArray((rawBody as Record<string, unknown>).items)) {
     throw new HTTPException(400, { message: '请求体须包含 items 数组' })
   }
-  const rawItems = (rawBody as { items: unknown[] }).items
+  const bodyObj = rawBody as Record<string, unknown>
+  const rawItems = bodyObj.items as unknown[]
   if (rawItems.length === 0) {
     throw new HTTPException(400, { message: 'items 不能为空数组' })
   }
-  const items = rawItems.map((item, idx) => validateBriefInput(item, idx))
+  const batchDefaults = {
+    taskSource: cleanOptionalText(bodyObj.taskSource, 64),
+    taskId: cleanOptionalText(bodyObj.taskId, 128),
+    taskUrl: cleanOptionalHttpUrl(bodyObj.taskUrl),
+  }
+  const items = rawItems.map((item, idx) => validateBriefInput(item, idx, batchDefaults))
 
   const db = createDb(c.env)
   const now = new Date().toISOString()
@@ -351,6 +394,9 @@ ingestRoute.post('/daily-briefs', async (c) => {
         summary: item.summary,
         shenlunAngles: item.shenlunAngles,
         tags: item.tags ?? [],
+        taskSource: item.taskSource ?? null,
+        taskId: item.taskId ?? null,
+        taskUrl: item.taskUrl ?? null,
         updatedAt: now,
       })
       .onConflictDoUpdate({
@@ -364,6 +410,9 @@ ingestRoute.post('/daily-briefs', async (c) => {
           summary: item.summary,
           shenlunAngles: item.shenlunAngles,
           tags: item.tags ?? [],
+          taskSource: item.taskSource ?? null,
+          taskId: item.taskId ?? null,
+          taskUrl: item.taskUrl ?? null,
           updatedAt: now,
         },
       })

@@ -180,6 +180,12 @@ export interface DailyBriefDto {
   summary: string
   shenlunAngles: ShenlunAngleItem[]
   tags: string[]
+  /** 入库任务类型：github_action_schedule / github_action_manual / antigravity_auto / antigravity_manual / manual_cli */
+  taskSource: string | null
+  /** 关联任务 ID（如 GitHub Actions Run ID） */
+  taskId: string | null
+  /** 关联任务日志链接 */
+  taskUrl: string | null
   /** 当前用户是否已一键收藏进个人素材本 */
   collected: boolean
   createdAt: string
@@ -268,10 +274,17 @@ export interface IngestDailyBriefInput {
   summary: string
   shenlunAngles: ShenlunAngleItem[]
   tags?: string[]
+  taskSource?: string | null
+  taskId?: string | null
+  taskUrl?: string | null
 }
 
 export interface IngestDailyBriefsRequest {
   items: IngestDailyBriefInput[]
+  /** 整批默认任务来源（单条未传时回落至此） */
+  taskSource?: string | null
+  taskId?: string | null
+  taskUrl?: string | null
 }
 
 export interface IngestDailyBriefsResponse {

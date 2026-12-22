@@ -65,6 +65,9 @@ briefsRoute.get('/', async (c) => {
     summary: r.summary,
     shenlunAngles: r.shenlunAngles,
     tags: r.tags,
+    taskSource: r.taskSource,
+    taskId: r.taskId,
+    taskUrl: r.taskUrl,
     collected: collectedSet.has(r.id),
     createdAt: r.createdAt,
   }))

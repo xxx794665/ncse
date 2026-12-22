@@ -220,6 +220,9 @@ describe('M4 申论、AI 设置、每日时政、个人素材与受保护入库'
 
   it('每日国内与河北时政入库、筛选、一键收藏为素材与多用户隔离', async () => {
     const briefsPayload = {
+      taskSource: 'github_action_schedule',
+      taskId: '50946161628',
+      taskUrl: 'https://github.com/xxx794665/ncse/actions/runs/50946161628',
       items: [
         {
           briefDate: '2026-12-21',
@@ -262,14 +265,30 @@ describe('M4 申论、AI 设置、每日时政、个人素材与受保护入库'
     expect(ingested.status).toBe(200)
     expect(ingested.body).toEqual({ upserted: 2 })
 
+    const recent = await requestJson('/api/ingest/daily-briefs/recent?days=7', {
+      method: 'GET',
+      headers: { 'X-Ingest-Token': testIngestSecret },
+    })
+    expect(recent.status).toBe(200)
+    expect((recent.body.items as unknown[]).length).toBeGreaterThanOrEqual(2)
+
     const aliceToken = await registerForToken('alice_brief')
     const bobToken = await registerForToken('bob_brief')
 
     const hebeiOnly = await requestJson('/api/briefs?date=2026-12-21&scope=hebei', bearerGet(aliceToken))
     expect(hebeiOnly.status).toBe(200)
-    const hebeiItems = hebeiOnly.body.items as Array<{ id: number; collected: boolean }>
+    const hebeiItems = hebeiOnly.body.items as Array<{
+      id: number
+      collected: boolean
+      taskSource: string | null
+      taskId: string | null
+      taskUrl: string | null
+    }>
     expect(hebeiItems).toHaveLength(1)
     expect(hebeiItems[0].collected).toBe(false)
+    expect(hebeiItems[0].taskSource).toBe('github_action_schedule')
+    expect(hebeiItems[0].taskId).toBe('50946161628')
+    expect(hebeiItems[0].taskUrl).toBe('https://github.com/xxx794665/ncse/actions/runs/50946161628')
 
     // 一键收藏（重复收藏幂等返回已有素材）
     const collect1 = await requestJson('/api/materials', bearerPost(aliceToken, { briefId: hebeiItems[0].id }))

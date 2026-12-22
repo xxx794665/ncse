@@ -35,9 +35,15 @@ export function getBeijingDate(now = new Date()) {
   return `${map.year}-${map.month}-${map.day}`
 }
 
-export function buildBriefPrompt(briefDate) {
+export function buildBriefPrompt(briefDate, recentBriefs = []) {
+  const dedupeBlock =
+    recentBriefs.length > 0
+      ? `\n\n近 7 天已收录时政清单（严禁重复收录同一事件或仅换标题/换信源复述，请跳过并挑选全新事件）：\n` +
+        recentBriefs.slice(0, 50).map((b) => `- [${b.briefDate}] ${b.title}`).join('\n')
+      : ''
+
   return `你是中国公务员考试（国考及河北省省考申论）每日时政采编专家。
-请使用 Google 搜索检索北京时间 ${briefDate} 及此前 24–36 小时内国内及河北省权威官方信源发布的最新重要时政与政策文件，绝不编造新闻、数据或链接。
+请使用 Google 搜索检索北京时间 ${briefDate} 及此前 24–36 小时内国内及河北省权威官方信源发布的最新重要时政与政策文件，绝不编造新闻、数据或链接。${dedupeBlock}
 
 检索与筛选范围：
 1. 国内（scope: "national"，精选 3–5 条）：新华社、人民网、中国政府网、求是及国家部委发布的国务院会议、政策文件、新质生产力、科技创新、营商环境、乡村振兴、基层治理、生态文明、就业与民生保障等重要内容。
@@ -112,10 +118,90 @@ function normalizePayload(payload, briefDate) {
   return { items }
 }
 
-async function generateBriefViaGemini({ apiKey, model, briefDate }) {
+function normalizeUrl(url) {
+  if (typeof url !== 'string') return ''
+  const s = url.trim()
+  if (!/^https?:\/\//i.test(s)) return ''
+  try {
+    const u = new URL(s)
+    return `${u.origin}${u.pathname.replace(/\/+$/, '')}`.toLowerCase()
+  } catch {
+    return s.toLowerCase()
+  }
+}
+
+function normalizeTitle(title) {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '')
+}
+
+function toBigrams(str) {
+  const set = new Set()
+  for (let i = 0; i < str.length - 1; i++) set.add(str.slice(i, i + 2))
+  return set
+}
+
+function isDuplicateTitle(a, b) {
+  const na = normalizeTitle(a)
+  const nb = normalizeTitle(b)
+  if (!na || !nb) return false
+  if (na === nb) return true
+  const shorter = na.length <= nb.length ? na : nb
+  const longer = na.length <= nb.length ? nb : na
+  if (shorter.length >= 8 && longer.includes(shorter)) return true
+  const ba = toBigrams(na)
+  const bb = toBigrams(nb)
+  const minSize = Math.min(ba.size, bb.size)
+  if (minSize < 4) return false
+  let overlap = 0
+  for (const g of ba) if (bb.has(g)) overlap++
+  return overlap / minSize >= 0.55
+}
+
+/** 按归一化 URL 与中文标题 bigram 重合度，过滤与近期已入库或同批重复的事件 */
+export function dedupeBriefItems(items, recentBriefs = []) {
+  const seen = recentBriefs.map((b) => ({
+    briefDate: b.briefDate,
+    title: b.title,
+    url: normalizeUrl(b.sourceUrl),
+  }))
+  const kept = []
+  const skipped = []
+  for (const item of items) {
+    const itemUrl = normalizeUrl(item.sourceUrl)
+    const hit = seen.find((prev) => (itemUrl && prev.url && itemUrl === prev.url) || isDuplicateTitle(item.title, prev.title))
+    if (hit) {
+      skipped.push({ item, matched: hit })
+    } else {
+      kept.push(item)
+      seen.push({ briefDate: item.briefDate, title: item.title, url: itemUrl })
+    }
+  }
+  return { kept, skipped }
+}
+
+async function fetchRecentBriefs(apiUrl, ingestToken, days = 7) {
+  if (!ingestToken) return []
+  const url = `${apiUrl.replace(/\/+$/, '')}/api/ingest/daily-briefs/recent?days=${days}`
+  try {
+    const res = await fetch(url, { headers: { 'X-Ingest-Token': ingestToken } })
+    if (!res.ok) {
+      console.warn(`提示：拉取近 ${days} 天已收录列表失败（HTTP ${res.status}），本次跳过跨天去重`)
+      return []
+    }
+    const data = await res.json()
+    return Array.isArray(data.items) ? data.items : []
+  } catch (err) {
+    console.warn(`提示：拉取近 ${days} 天已收录列表异常，跳过跨天去重：${err instanceof Error ? err.message : String(err)}`)
+    return []
+  }
+}
+
+async function generateBriefViaGemini({ apiKey, model, briefDate, recentBriefs = [] }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
   const body = {
-    contents: [{ role: 'user', parts: [{ text: buildBriefPrompt(briefDate) }] }],
+    contents: [{ role: 'user', parts: [{ text: buildBriefPrompt(briefDate, recentBriefs) }] }],
     // 不传 responseMimeType：部分模型与 google_search grounding 混用会报 400；不固定低 temperature 以免影响思考模型发挥
     tools: [{ google_search: {} }],
   }
@@ -169,8 +255,40 @@ async function checkApiHealth(apiUrl) {
   console.log(`✓ API 健康检查通过：${healthUrl} -> status=${data.status}, service=${data.service}`)
 }
 
+export function resolveTaskMeta(env = process.env, overrides = {}) {
+  if (overrides.taskSource || env.TASK_SOURCE) {
+    return {
+      taskSource: (overrides.taskSource || env.TASK_SOURCE).trim(),
+      taskId: (overrides.taskId || env.TASK_ID || '').trim() || null,
+      taskUrl: (overrides.taskUrl || env.TASK_URL || '').trim() || null,
+    }
+  }
+  if (env.GITHUB_ACTIONS === 'true') {
+    const taskSource = env.GITHUB_EVENT_NAME === 'schedule' ? 'github_action_schedule' : 'github_action_manual'
+    const runId = env.GITHUB_RUN_ID?.trim() || null
+    const server = (env.GITHUB_SERVER_URL || 'https://github.com').replace(/\/+$/, '')
+    const repo = env.GITHUB_REPOSITORY?.trim()
+    const taskUrl = runId && repo ? `${server}/${repo}/actions/runs/${runId}` : null
+    return { taskSource, taskId: runId, taskUrl }
+  }
+  return {
+    taskSource: 'manual_cli',
+    taskId: (overrides.taskId || env.TASK_ID || '').trim() || null,
+    taskUrl: null,
+  }
+}
+
 function runSelfTest() {
   assert.equal(getBeijingDate(new Date('2026-12-21T16:30:00Z')), '2026-12-22')
+  const ghMeta = resolveTaskMeta({
+    GITHUB_ACTIONS: 'true',
+    GITHUB_EVENT_NAME: 'schedule',
+    GITHUB_RUN_ID: '50946161628',
+    GITHUB_REPOSITORY: 'xxx794665/ncse',
+  })
+  assert.equal(ghMeta.taskSource, 'github_action_schedule')
+  assert.equal(ghMeta.taskId, '50946161628')
+  assert.equal(ghMeta.taskUrl, 'https://github.com/xxx794665/ncse/actions/runs/50946161628')
   const mockResp = {
     candidates: [
       {
@@ -188,7 +306,16 @@ function runSelfTest() {
   const parsed = normalizePayload(extractBriefJsonFromText(extractGeminiResponseText(mockResp)), '2026-12-22')
   assert.equal(parsed.items.length, 1)
   assert.equal(parsed.items[0].sourceUrl, null)
-  console.log('✓ generate-daily-brief.mjs 自检通过（北京时间换算、thinking 过滤与 JSON 规范化）')
+  const deduped = dedupeBriefItems(
+    [
+      { briefDate: '2026-12-22', title: '财政部、应急管理部下达36.6亿元中央冬春临时生活困难救助资金', sourceUrl: 'https://news.cn/a' },
+      { briefDate: '2026-12-22', title: '十四届全国人大常委会审议人工智能法草案', sourceUrl: 'https://news.cn/b' },
+    ],
+    [{ briefDate: '2026-12-21', title: '两部门下达36.6亿元中央冬春救助资金', sourceUrl: 'https://gov.cn/old' }],
+  )
+  assert.equal(deduped.kept.length, 1)
+  assert.equal(deduped.skipped.length, 1)
+  console.log('✓ generate-daily-brief.mjs 自检通过（北京时间换算、thinking 过滤、跨天去重与 JSON 规范化）')
 }
 
 async function main() {
@@ -199,6 +326,8 @@ async function main() {
       'self-test': { type: 'boolean', default: false },
       date: { type: 'string' },
       model: { type: 'string' },
+      'task-source': { type: 'string' },
+      'task-id': { type: 'string' },
     },
   })
 
@@ -228,26 +357,48 @@ async function main() {
 
   await checkApiHealth(apiUrl)
 
+  const recentBriefs = await fetchRecentBriefs(apiUrl, ingestToken, 7)
+  if (recentBriefs.length > 0) {
+    console.log(`✓ 已拉取近 7 天已收录简报 ${recentBriefs.length} 条用于去重避重`)
+  }
+
   console.log(`正在调用 Gemini API（${model} + google_search）采集 ${briefDate} 每日时政...`)
-  const { payload, usage, searchQueries } = await generateBriefViaGemini({ apiKey, model, briefDate })
-  const nationalCount = payload.items.filter((i) => i.scope === 'national').length
-  const hebeiCount = payload.items.filter((i) => i.scope === 'hebei').length
+  const { payload, usage, searchQueries } = await generateBriefViaGemini({ apiKey, model, briefDate, recentBriefs })
+  const { kept, skipped } = dedupeBriefItems(payload.items, recentBriefs)
+  for (const s of skipped) {
+    console.log(`⊘ 已去重跳过：「${s.item.title}」（与 ${s.matched.briefDate}「${s.matched.title}」重复）`)
+  }
+  const finalPayload = { items: kept }
+  const nationalCount = finalPayload.items.filter((i) => i.scope === 'national').length
+  const hebeiCount = finalPayload.items.filter((i) => i.scope === 'hebei').length
   console.log(
-    `✓ 生成完成：共 ${payload.items.length} 条（国内 ${nationalCount} / 河北 ${hebeiCount}）` +
+    `✓ 生成完成：原始 ${payload.items.length} 条，去重后保留 ${finalPayload.items.length} 条（国内 ${nationalCount} / 河北 ${hebeiCount}，跳过 ${skipped.length} 条）` +
       ` | 搜索查询 ${searchQueries.length} 次` +
       (usage ? ` | tokens: in=${usage.promptTokenCount ?? '?'} out=${usage.candidatesTokenCount ?? '?'} total=${usage.totalTokenCount ?? '?'}` : ''),
   )
 
+  if (finalPayload.items.length === 0) {
+    console.log('去重后无新增时政条目，跳过入库。')
+    return
+  }
+
   if (dryRun) {
-    for (const item of payload.items) {
+    for (const item of finalPayload.items) {
       console.log(`  - [${item.scope}] ${item.title} (${item.sourceName})`)
     }
     console.log('[dry-run] 仅演练校验，未写入数据库')
     return
   }
 
-  const res = await postIngest(apiUrl, ingestToken, '/api/ingest/daily-briefs', payload)
-  console.log(`✓ 已入库 ${apiUrl} → upserted=${res.upserted ?? payload.items.length}`)
+  const taskMeta = resolveTaskMeta(process.env, {
+    taskSource: values['task-source'],
+    taskId: values['task-id'],
+  })
+  const ingestBody = { ...finalPayload, ...taskMeta }
+  const res = await postIngest(apiUrl, ingestToken, '/api/ingest/daily-briefs', ingestBody)
+  console.log(
+    `✓ 已入库 ${apiUrl} → upserted=${res.upserted ?? finalPayload.items.length}（来源=${taskMeta.taskSource}${taskMeta.taskId ? ` #${taskMeta.taskId}` : ''}）`,
+  )
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

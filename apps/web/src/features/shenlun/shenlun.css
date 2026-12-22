@@ -238,6 +238,38 @@
   color: var(--color-text-primary);
 }
 
+.shenlun-brief-foot {
+  margin-top: var(--spacing-sm);
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--color-border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.shenlun-brief-task-id,
+.shenlun-brief-task-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-aux);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--color-text-tertiary);
+  text-decoration: none;
+}
+
+.shenlun-brief-task-link:hover {
+  color: var(--color-primary-text);
+  text-decoration: underline;
+}
+
+.shenlun-brief-task-link svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
 .shenlun-note-personal {
   margin: 0;
   padding: var(--spacing-sm) var(--spacing-md);
