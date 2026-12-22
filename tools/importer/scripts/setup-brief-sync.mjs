@@ -3,8 +3,8 @@
  * GitHub Actions 每日时政同步配置与一键调试脚本（ADR-0015）。
  * 用法：
  *   node tools/importer/scripts/setup-brief-sync.mjs status
- *   node tools/importer/scripts/setup-brief-sync.mjs set-drive-sa --file <service-account.json> [--folder-id <id>]
- *   node tools/importer/scripts/setup-brief-sync.mjs test-action [--dry-run] [--lookback-days 3]
+ *   node tools/importer/scripts/setup-brief-sync.mjs set-gemini-key --key <AIza...>
+ *   node tools/importer/scripts/setup-brief-sync.mjs test-action [--dry-run] [--date YYYY-MM-DD] [--model gemini-4-neon]
  */
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -28,7 +28,7 @@ function cmdStatus() {
       .map((line) => line.split(/\s+/)[0])
       .filter(Boolean),
   )
-  for (const key of ['INGEST_TOKEN', 'GOOGLE_SERVICE_ACCOUNT_JSON', 'GOOGLE_OAUTH_REFRESH_TOKEN', 'GDRIVE_BRIEF_FOLDER_ID']) {
+  for (const key of ['INGEST_TOKEN', 'GEMINI_API_KEY']) {
     console.log(`- ${key}: ${names.has(key) ? '✓ 已配置' : '✗ 未配置'}`)
   }
   console.log('\n=== 最近 3 次 Daily Brief Sync 运行 ===')
@@ -65,12 +65,24 @@ function cmdSetDriveSa(args) {
   }
 }
 
+function cmdSetGeminiKey(args) {
+  const { values } = parseArgs({
+    args,
+    options: { key: { type: 'string' } },
+  })
+  const key = values.key?.trim()
+  if (!key) throw new Error('缺少 --key <GEMINI_API_KEY>')
+  runGh(['secret', 'set', 'GEMINI_API_KEY'], { input: key })
+  console.log('✓ 已写入 GitHub Secret: GEMINI_API_KEY')
+}
+
 function cmdTestAction(args) {
   const { values } = parseArgs({
     args,
     options: {
       'dry-run': { type: 'boolean', default: false },
-      'lookback-days': { type: 'string', default: '3' },
+      date: { type: 'string', default: '' },
+      model: { type: 'string', default: '' },
     },
   })
   const ghArgs = [
@@ -79,9 +91,9 @@ function cmdTestAction(args) {
     'daily-brief-sync.yml',
     '-f',
     `dry_run=${values['dry-run'] ? 'true' : 'false'}`,
-    '-f',
-    `lookback_days=${values['lookback-days']}`,
   ]
+  if (values.date) ghArgs.push('-f', `brief_date=${values.date}`)
+  if (values.model) ghArgs.push('-f', `model=${values.model}`)
   runGh(ghArgs)
   console.log('✓ 已触发 daily-brief-sync.yml，稍后可用 `gh run watch` 或 `node tools/importer/scripts/setup-brief-sync.mjs status` 查看结果。')
 }
@@ -90,6 +102,8 @@ const [sub, ...rest] = process.argv.slice(2)
 try {
   if (sub === 'status') {
     cmdStatus()
+  } else if (sub === 'set-gemini-key') {
+    cmdSetGeminiKey(rest)
   } else if (sub === 'set-drive-sa') {
     cmdSetDriveSa(rest)
   } else if (sub === 'test-action') {
@@ -98,8 +112,8 @@ try {
     console.error(
       '用法：\n' +
         '  node tools/importer/scripts/setup-brief-sync.mjs status\n' +
-        '  node tools/importer/scripts/setup-brief-sync.mjs set-drive-sa --file <sa.json> [--folder-id <id>]\n' +
-        '  node tools/importer/scripts/setup-brief-sync.mjs test-action [--dry-run] [--lookback-days 3]',
+        '  node tools/importer/scripts/setup-brief-sync.mjs set-gemini-key --key <AIza...>\n' +
+        '  node tools/importer/scripts/setup-brief-sync.mjs test-action [--dry-run] [--date YYYY-MM-DD] [--model gemini-4-neon]',
     )
     process.exit(2)
   }

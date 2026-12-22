@@ -1,23 +1,28 @@
-name: Daily Brief Sync (Google Drive -> ncse)
+name: Daily Brief Sync (Gemini API -> ncse)
 
 on:
   schedule:
-    # 每天北京时间 08:15 自动读取 Google Drive 时政云文档并写入线上 D1
+    # 每天北京时间 08:15 自动调用 Gemini API（联网搜索）生成每日时政并写入线上 D1
     - cron: '15 0 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
-        description: '仅检查 API 连通性与解析校验（不写入数据库）'
+        description: '仅检查 API 连通性与生成校验（不写入数据库）'
         required: false
         default: 'false'
         type: choice
         options:
           - 'false'
           - 'true'
-      lookback_days:
-        description: '回看最近几天修改的 Drive 文档'
+      brief_date:
+        description: '指定采集日期（YYYY-MM-DD，留空默认当天北京日期）'
         required: false
-        default: '3'
+        default: ''
+        type: string
+      model:
+        description: '覆盖 Gemini 模型 ID（留空默认 gemini-4-neon）'
+        required: false
+        default: ''
         type: string
 
 jobs:
@@ -32,15 +37,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Self-test parser & Sync daily briefs from Google Drive
+      - name: Self-test & Generate daily briefs via Gemini API
         env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
-          GDRIVE_BRIEF_FOLDER_ID: ${{ secrets.GDRIVE_BRIEF_FOLDER_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ inputs.model || vars.GEMINI_MODEL || 'gemini-4-neon' }}
+          BRIEF_DATE: ${{ inputs.brief_date || '' }}
           NCSE_API_BASE_URL: ${{ secrets.NCSE_API_BASE_URL || 'https://ncse-api.249939260.workers.dev' }}
           INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
-          LOOKBACK_DAYS: ${{ inputs.lookback_days || '3' }}
-        run: node tools/importer/scripts/sync-gdrive-brief.mjs --self-test
+        run: node tools/importer/scripts/generate-daily-brief.mjs --self-test
