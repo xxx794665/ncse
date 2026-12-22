@@ -32,7 +32,7 @@ import type { AppEnv } from '../types'
 
 const VALID_QUESTION_TYPES: readonly EssayQuestionType[] = ['summary', 'analysis', 'execution', 'essay']
 const VALID_SAMPLE_CATEGORIES: readonly EssaySampleCategory[] = ['excellent', 'average', 'low', 'commentary']
-const VALID_SCOPES: readonly BriefScope[] = ['national', 'hebei']
+const VALID_SCOPES: readonly BriefScope[] = ['national', 'hebei', 'international', 'ai']
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 function isRichContent(value: unknown): value is RichContent {
@@ -166,7 +166,7 @@ function validateBriefInput(
     throw new HTTPException(400, { message: `items[${idx}].briefDate 须为 YYYY-MM-DD` })
   }
   if (typeof b.scope !== 'string' || !(VALID_SCOPES as readonly string[]).includes(b.scope)) {
-    throw new HTTPException(400, { message: `items[${idx}].scope 须为 national 或 hebei` })
+    throw new HTTPException(400, { message: `items[${idx}].scope 须为 ${VALID_SCOPES.join(' / ')}` })
   }
   if (typeof b.sourceKey !== 'string' || !b.sourceKey.trim()) {
     throw new HTTPException(400, { message: `items[${idx}].sourceKey 不能为空` })

@@ -258,12 +258,44 @@ describe('M4 申论、AI 设置、每日时政、个人素材与受保护入库'
           ],
           tags: ['乡村振兴'],
         },
+        {
+          briefDate: '2026-12-21',
+          scope: 'international',
+          sourceKey: '2026-12-21:international:global-trade-pact',
+          title: '多边贸易机制推动区域数字贸易规则对接',
+          sourceName: '新华社',
+          summary: '多国在国际经贸会议上围绕跨境数据流动与绿色贸易标准达成新共识。',
+          shenlunAngles: [
+            {
+              theme: '高水平对外开放',
+              questionTypes: ['综合分析', '文章写作'],
+              angle: '以制度型开放对接国际高标准经贸规则，增强全球产业链韧性。',
+            },
+          ],
+          tags: ['对外开放', '国际经贸'],
+        },
+        {
+          briefDate: '2026-12-21',
+          scope: 'ai',
+          sourceKey: '2026-12-21:ai:foundation-model-governance',
+          title: '新一代多模态大模型发布并同步推进 AI 安全治理标准落地',
+          sourceName: '科技日报',
+          summary: '主流机构发布多模态推理新进展，同时强化评测基准与安全护栏建设。',
+          shenlunAngles: [
+            {
+              theme: '人工智能+与科技治理',
+              questionTypes: ['对策建议', '文章写作'],
+              angle: '坚持鼓励创新与包容审慎监管并重，以人工智能赋能千行百业转型升级。',
+            },
+          ],
+          tags: ['人工智能', '科技治理'],
+        },
       ],
     }
 
     const ingested = await requestJson('/api/ingest/daily-briefs', ingestPost(testIngestSecret, briefsPayload))
     expect(ingested.status).toBe(200)
-    expect(ingested.body).toEqual({ upserted: 2 })
+    expect(ingested.body).toEqual({ upserted: 4 })
 
     const recent = await requestJson('/api/ingest/daily-briefs/recent?days=7', {
       method: 'GET',
@@ -274,6 +306,14 @@ describe('M4 申论、AI 设置、每日时政、个人素材与受保护入库'
 
     const aliceToken = await registerForToken('alice_brief')
     const bobToken = await registerForToken('bob_brief')
+
+    const aiOnly = await requestJson('/api/briefs?date=2026-12-21&scope=ai', bearerGet(aliceToken))
+    expect(aiOnly.status).toBe(200)
+    expect((aiOnly.body.items as unknown[]).length).toBe(1)
+
+    const intlOnly = await requestJson('/api/briefs?date=2026-12-21&scope=international', bearerGet(aliceToken))
+    expect(intlOnly.status).toBe(200)
+    expect((intlOnly.body.items as unknown[]).length).toBe(1)
 
     const hebeiOnly = await requestJson('/api/briefs?date=2026-12-21&scope=hebei', bearerGet(aliceToken))
     expect(hebeiOnly.status).toBe(200)

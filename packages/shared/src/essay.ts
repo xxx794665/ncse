@@ -156,7 +156,7 @@ export interface SelfEvaluateEssayRequest {
 
 /* ============ 每日时政简报与个人申论素材 DTO（ADR-0015） ============ */
 
-export type BriefScope = 'national' | 'hebei'
+export type BriefScope = 'national' | 'hebei' | 'international' | 'ai'
 
 export interface ShenlunAngleItem {
   /** 申论高频母题（如「新质生产力」「京津冀协同」「基层治理」） */

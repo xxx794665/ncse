@@ -9,7 +9,9 @@ import type { AppEnv } from '../types'
 export const briefsRoute = new Hono<AppEnv>()
 briefsRoute.use(requireAuth)
 
-/** GET /api/briefs?date=YYYY-MM-DD&scope=all|national|hebei */
+/** GET /api/briefs?date=YYYY-MM-DD&scope=all|national|hebei|international|ai */
+const VALID_SCOPES = new Set<BriefScope>(['national', 'hebei', 'international', 'ai'])
+
 briefsRoute.get('/', async (c) => {
   const authUser = c.get('authUser')
   const db = createDb(c.env)
@@ -29,7 +31,7 @@ briefsRoute.get('/', async (c) => {
 
   const targetDate = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : dates[0]
   const validScope: BriefScope | null =
-    scopeParam === 'national' || scopeParam === 'hebei' ? scopeParam : null
+    scopeParam && VALID_SCOPES.has(scopeParam as BriefScope) ? (scopeParam as BriefScope) : null
 
   const conditions = [eq(dailyBriefs.briefDate, targetDate)]
   if (validScope !== null) {

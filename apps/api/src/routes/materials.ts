@@ -74,7 +74,13 @@ materialsRoute.post('/', async (c) => {
     if (brief === undefined) {
       throw new HTTPException(404, { message: '时政简报不存在' })
     }
-    const firstTheme = brief.shenlunAngles[0]?.theme ?? (brief.scope === 'hebei' ? '河北发展' : '国家大政')
+    const defaultThemeByScope: Record<string, string> = {
+      hebei: '河北发展',
+      national: '国家大政',
+      international: '国际视野',
+      ai: '人工智能与科技前沿',
+    }
+    const firstTheme = brief.shenlunAngles[0]?.theme ?? defaultThemeByScope[brief.scope] ?? '时政热点'
     const defaultContent = [
       brief.summary,
       ...brief.shenlunAngles.map(

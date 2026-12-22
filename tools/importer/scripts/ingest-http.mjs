@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const VALID_Q_TYPES = new Set(['summary', 'analysis', 'execution', 'essay'])
-const VALID_SCOPES = new Set(['national', 'hebei'])
+const VALID_SCOPES = new Set(['national', 'hebei', 'international', 'ai'])
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 function sqlLit(value) {
@@ -49,7 +49,7 @@ export function validateBriefPayload(payload) {
       throw new Error(`items[${idx}].briefDate 必须为 YYYY-MM-DD`)
     }
     if (!VALID_SCOPES.has(item?.scope)) {
-      throw new Error(`items[${idx}].scope 必须为 national 或 hebei`)
+      throw new Error(`items[${idx}].scope 必须为 national / hebei / international / ai`)
     }
     if (!item?.sourceKey || !item?.title || !item?.sourceName || !item?.summary) {
       throw new Error(`items[${idx}] 缺少 sourceKey / title / sourceName / summary`)
@@ -65,6 +65,8 @@ export function renderBriefsMarkdown(payload) {
   const date = payload.items[0]?.briefDate ?? new Date().toISOString().slice(0, 10)
   const hebei = payload.items.filter((i) => i.scope === 'hebei')
   const national = payload.items.filter((i) => i.scope === 'national')
+  const international = payload.items.filter((i) => i.scope === 'international')
+  const ai = payload.items.filter((i) => i.scope === 'ai')
 
   const renderGroup = (heading, list) => {
     if (list.length === 0) return ''
@@ -81,7 +83,18 @@ export function renderBriefsMarkdown(payload) {
     return `## ${heading}\n\n${blocks.join('\n')}`
   }
 
-  return `# 公考每日时政简报（${date}）\n\n${renderGroup('一、河北省重点时政与政策', hebei)}\n${renderGroup('二、国内重要时政与政策文件', national)}`.trim() + '\n'
+  return (
+    [
+      `# 公考每日时政简报（${date}）`,
+      renderGroup('一、河北省重点时政与政策', hebei),
+      renderGroup('二、国内重要时政与政策文件', national),
+      renderGroup('三、国际重要时政与经贸动态', international),
+      renderGroup('四、AI 前沿与科技治理动态', ai),
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+      .trim() + '\n'
+  )
 }
 
 export function emitEssaySql(payload) {

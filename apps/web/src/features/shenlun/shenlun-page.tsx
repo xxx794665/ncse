@@ -240,6 +240,13 @@ function PapersTab() {
   )
 }
 
+const SCOPE_META: Record<BriefScope, { label: string; tone: TagTone }> = {
+  hebei: { label: '河北', tone: 'warning' },
+  national: { label: '国内', tone: 'primary' },
+  international: { label: '国际', tone: 'info' },
+  ai: { label: 'AI', tone: 'success' },
+}
+
 const TASK_SOURCE_META: Record<string, { label: string; tone: TagTone }> = {
   github_action_schedule: { label: 'GitHub Action 定时', tone: 'info' },
   github_action_manual: { label: 'GitHub Action 手动', tone: 'primary' },
@@ -287,6 +294,8 @@ function BriefsTab() {
               ['all', '全部'],
               ['hebei', '河北省'],
               ['national', '国内重要'],
+              ['international', '国际要闻'],
+              ['ai', 'AI 前沿'],
             ] as const
           ).map(([val, label]) => (
             <button
@@ -339,8 +348,8 @@ function BriefsTab() {
           <Card key={item.id} className="shenlun-brief-card">
             <div className="shenlun-brief-head">
               <div className="shenlun-tags">
-                <Tag tone={item.scope === 'hebei' ? 'warning' : 'primary'}>
-                  {item.scope === 'hebei' ? '河北' : '国内'}
+                <Tag tone={SCOPE_META[item.scope]?.tone ?? 'primary'}>
+                  {SCOPE_META[item.scope]?.label ?? item.scope}
                 </Tag>
                 <Tag tone="muted">{item.sourceName}</Tag>
                 {item.tags.map((t) => (

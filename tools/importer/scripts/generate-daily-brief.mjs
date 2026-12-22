@@ -43,21 +43,23 @@ export function buildBriefPrompt(briefDate, recentBriefs = []) {
       : ''
 
   return `你是中国公务员考试（国考及河北省省考申论）每日时政采编专家。
-请使用 Google 搜索检索北京时间 ${briefDate} 及此前 24–36 小时内国内及河北省权威官方信源发布的最新重要时政与政策文件，绝不编造新闻、数据或链接。${dedupeBlock}
+请使用 Google 搜索检索北京时间 ${briefDate} 及此前 24–36 小时内国内、河北省、国际及 AI 前沿领域权威信源发布的最新重要时政、政策与科技动态，绝不编造新闻、数据或链接。${dedupeBlock}
 
-检索与筛选范围：
-1. 国内（scope: "national"，精选 3–5 条）：新华社、人民网、中国政府网、求是及国家部委发布的国务院会议、政策文件、新质生产力、科技创新、营商环境、乡村振兴、基层治理、生态文明、就业与民生保障等重要内容。
-2. 河北省（scope: "hebei"，精选 3–5 条）：河北省人民政府网、河北日报、河北新闻网发布的省委省政府最新会议、政策文件、产业集群、营商环境、民生工程，以及京津冀协同发展、雄安新区建设、港产城融合等河北联考高频母题。
-3. 严格剔除：娱乐八卦、体育赛事、偶发交通事故、无政策含义的地方琐事。
+检索与筛选范围（共四个板块）：
+1. 国内（scope: "national"，精选 3–4 条）：新华社、人民网、中国政府网、求是及国家部委发布的国务院会议、政策文件、新质生产力、科技创新、营商环境、乡村振兴、基层治理、生态文明、就业与民生保障等重要内容。
+2. 河北省（scope: "hebei"，精选 3–4 条）：河北省人民政府网、河北日报、河北新闻网发布的省委省政府最新会议、政策文件、产业集群、营商环境、民生工程，以及京津冀协同发展、雄安新区建设、港产城融合等河北联考高频母题。
+3. 国际（scope: "international"，精选 2–3 条）：新华社国际、央视新闻、路透社、彭博社、联合国及重要国际组织发布的重大国际政治外交、大国关系、全球经贸、多边峰会与全球治理动态（提炼高水平对外开放、人类命运共同体、全球产业链等申论视角）。
+4. AI 前沿（scope: "ai"，精选 2–3 条）：国内外权威科技媒体与头部机构（新华社科技、工信部、OpenAI/Google/Anthropic/DeepSeek 等官方动态）发布的重大大模型/算力芯片/具身智能/AI 应用突破、AI 安全治理与“人工智能+”产业落地（提炼新质生产力、科技自立自强、数字治理与伦理规范等申论视角）。
+5. 严格剔除：娱乐八卦、体育赛事、偶发交通事故、营销软文与无政策/行业含义的琐事。
 
 输出要求：
-- 总计精选 6–10 条，仅输出一个合法 JSON 对象（不要输出 JSON 以外的解释文字），结构严格如下：
+- 总计精选 10–14 条，仅输出一个合法 JSON 对象（不要输出 JSON 以外的解释文字），结构严格如下：
 \`\`\`json
 {
   "items": [
     {
       "briefDate": "${briefDate}",
-      "scope": "national 或 hebei",
+      "scope": "national | hebei | international | ai",
       "sourceKey": "${briefDate}:national:english-short-slug",
       "title": "准确客观的新闻或政策标题",
       "sourceName": "权威信源名称（如：新华社、河北省人民政府网、河北日报）",
@@ -371,8 +373,10 @@ async function main() {
   const finalPayload = { items: kept }
   const nationalCount = finalPayload.items.filter((i) => i.scope === 'national').length
   const hebeiCount = finalPayload.items.filter((i) => i.scope === 'hebei').length
+  const intlCount = finalPayload.items.filter((i) => i.scope === 'international').length
+  const aiCount = finalPayload.items.filter((i) => i.scope === 'ai').length
   console.log(
-    `✓ 生成完成：原始 ${payload.items.length} 条，去重后保留 ${finalPayload.items.length} 条（国内 ${nationalCount} / 河北 ${hebeiCount}，跳过 ${skipped.length} 条）` +
+    `✓ 生成完成：原始 ${payload.items.length} 条，去重后保留 ${finalPayload.items.length} 条（国内 ${nationalCount} / 河北 ${hebeiCount} / 国际 ${intlCount} / AI ${aiCount}，跳过 ${skipped.length} 条）` +
       ` | 搜索查询 ${searchQueries.length} 次` +
       (usage ? ` | tokens: in=${usage.promptTokenCount ?? '?'} out=${usage.candidatesTokenCount ?? '?'} total=${usage.totalTokenCount ?? '?'}` : ''),
   )
